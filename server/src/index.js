@@ -74,7 +74,9 @@ initStore(mongoUri).then(() => {
 
 app.listen(PORT, () => {
   console.log(`🚀 Contextual Translator API running on port ${PORT}`);
-  console.log(`   DeepSeek Key: ${process.env.DEEPSEEK_API_KEY ? '✅' : '❌'}`);
+  console.log(`   Provider: ${process.env.DEPLOY_API_BASE || 'https://api-cdn.deploy.com/api/v1'}`);
+  console.log(`   Model: ${process.env.DEPLOY_MODEL || 'deepseek-ai/deepseek-v4.1-flash-1017'}`);
+  console.log(`   API Key: ${process.env.DEPLOY_API_KEY ? '✅' : '❌'}`);
   console.log(`   Auth Bypass: ${process.env.BYPASS_AUTH === 'true' ? '✅' : '❌'}`);
   console.log(`   MongoDB: ${mongoUri ? 'configured' : 'not set'}`);
 });

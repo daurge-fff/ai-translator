@@ -16,7 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Contextual Translator API listening on {addr}");
     tracing::info!(
         "   DeepSeek key: {} | auth bypass: {} | MongoDB: {}",
-        if state.config.deepseek_api_key.is_some() {
+        if state.config.api_key.is_some() {
             "ok"
         } else {
             "missing"

@@ -54,13 +54,17 @@ struct ResponseFormat {
     kind: &'static str,
 }
 
+/// OpenAI-compatible chat payload.
+///
+/// `deploy.com` respects `max_completion_tokens` (and rejects the legacy
+/// `max_tokens` on reasoning models), so only the new field is sent.
 #[derive(Debug, Serialize)]
 struct ChatPayload {
-    model: &'static str,
+    model: String,
     response_format: ResponseFormat,
     temperature: f32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_tokens: Option<u32>,
+    max_completion_tokens: u32,
+    reasoning_effort: &'static str,
     messages: Vec<ChatMessage>,
 }
 
@@ -72,6 +76,7 @@ struct ChatResponse {
 #[derive(Debug, Deserialize)]
 struct Choice {
     message: Option<ChoiceMessage>,
+    finish_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,8 +85,13 @@ struct ChoiceMessage {
 }
 
 const MAX_ATTEMPTS: u32 = 2;
-const TRANSLATE_TIMEOUT_SECS: u64 = 30;
-const PREDICT_TIMEOUT_SECS: u64 = 8;
+const TRANSLATE_TIMEOUT_SECS: u64 = 60;
+const PREDICT_TIMEOUT_SECS: u64 = 15;
+
+/// Token budget for translation. Generous because reasoning models may spend
+/// part of the budget on hidden tokens before writing the answer.
+const TRANSLATE_MAX_TOKENS: u32 = 4096;
+const PREDICT_MAX_TOKENS: u32 = 512;
 
 fn translation_prompt() -> &'static str {
     r#"You are a world-class contextual translator engine.
@@ -94,27 +104,26 @@ CRITICAL SAFETY & FUNCTIONAL RULES:
 "#
 }
 
-/// Calls DeepSeek and returns the translated string.
+/// Calls the model and returns the raw JSON string it produced.
 ///
-/// Retries once on network/5xx failures; a 4xx from DeepSeek is surfaced as a
-/// 500 to the client, matching the Node behaviour of propagating the message.
+/// Retries once on network errors and 5xx. A 4xx from the provider is surfaced
+/// immediately with the upstream message.
 pub async fn translate(
     http: &reqwest::Client,
     config: &Config,
     request: &TranslateRequest,
 ) -> Result<String, ApiError> {
     let api_key = config
-        .deepseek_api_key
+        .api_key
         .as_deref()
-        .ok_or_else(|| ApiError::internal("DEEPSEEK_API_KEY is not configured on the server"))?;
+        .ok_or_else(|| ApiError::internal("DEPLOY_API_KEY is not configured on the server"))?;
 
     let payload = ChatPayload {
-        model: "deepseek-chat",
-        response_format: ResponseFormat {
-            kind: "json_object",
-        },
+        model: config.model.clone(),
+        response_format: ResponseFormat { kind: "json_object" },
         temperature: 0.3,
-        max_tokens: None,
+        max_completion_tokens: TRANSLATE_MAX_TOKENS,
+        reasoning_effort: config.reasoning_effort,
         messages: vec![
             ChatMessage {
                 role: "system",
@@ -134,9 +143,11 @@ pub async fn translate(
         ],
     };
 
-    let content = call_deepseek(http, config, api_key, &payload, TRANSLATE_TIMEOUT_SECS).await?;
+    let content =
+        call_provider(http, config, api_key, &payload, TRANSLATE_TIMEOUT_SECS).await?;
+
     let parsed: Value = serde_json::from_str(&content)
-        .map_err(|_| ApiError::internal("DeepSeek returned malformed JSON"))?;
+        .map_err(|_| ApiError::internal("model returned malformed JSON"))?;
 
     Ok(parsed
         .get("translation")
@@ -154,15 +165,16 @@ pub async fn predict_next_words(
     user_context: &str,
     target_lang: &str,
 ) -> String {
-    let Some(api_key) = config.deepseek_api_key.as_deref() else {
+    let Some(api_key) = config.api_key.as_deref() else {
         return String::new();
     };
 
     let payload = ChatPayload {
-        model: "deepseek-chat",
+        model: config.model.clone(),
         response_format: ResponseFormat { kind: "json_object" },
         temperature: 0.2,
-        max_tokens: Some(30),
+        max_completion_tokens: PREDICT_MAX_TOKENS,
+        reasoning_effort: config.reasoning_effort,
         messages: vec![
             ChatMessage {
                 role: "system",
@@ -180,7 +192,7 @@ pub async fn predict_next_words(
         ],
     };
 
-    match call_deepseek(http, config, api_key, &payload, PREDICT_TIMEOUT_SECS).await {
+    match call_provider(http, config, api_key, &payload, PREDICT_TIMEOUT_SECS).await {
         Ok(content) => serde_json::from_str::<Value>(&content)
             .ok()
             .and_then(|v| v.get("completion")?.as_str().map(|s| s.to_string()))
@@ -192,7 +204,7 @@ pub async fn predict_next_words(
     }
 }
 
-async fn call_deepseek(
+async fn call_provider(
     http: &reqwest::Client,
     config: &Config,
     api_key: &str,
@@ -203,7 +215,7 @@ async fn call_deepseek(
 
     for attempt in 1..=MAX_ATTEMPTS {
         let response = http
-            .post(&config.deepseek_url)
+            .post(&config.api_url)
             .bearer_auth(api_key.trim())
             .timeout(std::time::Duration::from_secs(timeout_secs))
             .json(payload)
@@ -214,7 +226,7 @@ async fn call_deepseek(
             Ok(response) => response,
             Err(err) => {
                 last_error = err.to_string();
-                tracing::warn!("deepseek attempt {attempt}/{MAX_ATTEMPTS} failed: {err}");
+                tracing::warn!("provider attempt {attempt}/{MAX_ATTEMPTS} failed: {err}");
                 if attempt < MAX_ATTEMPTS {
                     continue;
                 }
@@ -226,16 +238,9 @@ async fn call_deepseek(
         let body = response.text().await.unwrap_or_default();
 
         if !status.is_success() {
-            let message = serde_json::from_str::<Value>(&body)
-                .ok()
-                .and_then(|v| {
-                    v.get("error")?
-                        .get("message")?
-                        .as_str()
-                        .map(|s| s.to_string())
-                })
-                .unwrap_or_else(|| format!("DeepSeek HTTP {status}"));
-            tracing::error!("deepseek HTTP {status}: {body}");
+            let message = extract_error_message(&body)
+                .unwrap_or_else(|| format!("provider HTTP {status}"));
+            tracing::error!("provider HTTP {status}: {body}");
             if status.is_server_error() && attempt < MAX_ATTEMPTS {
                 last_error = message;
                 continue;
@@ -244,18 +249,51 @@ async fn call_deepseek(
         }
 
         let parsed: ChatResponse = serde_json::from_str(&body)
-            .map_err(|e| ApiError::internal(format!("invalid DeepSeek response: {e}")))?;
+            .map_err(|e| ApiError::internal(format!("invalid provider response: {e}")))?;
 
-        let content = parsed
+        let choice = parsed
             .choices
             .and_then(|choices| choices.into_iter().next())
-            .and_then(|choice| choice.message)
-            .and_then(|message| message.content)
-            .filter(|c| !c.trim().is_empty())
-            .ok_or_else(|| ApiError::internal("Empty response from DeepSeek API"))?;
+            .ok_or_else(|| ApiError::internal("Empty response from provider"))?;
 
-        return Ok(content);
+        let content = choice
+            .message
+            .and_then(|message| message.content)
+            .filter(|c| !c.trim().is_empty());
+
+        if let Some(content) = content {
+            return Ok(content);
+        }
+
+        // Reasoning models can burn the whole budget on hidden tokens and
+        // return an empty `content` with finish_reason=length. That is a
+        // provider-side truncation, not a client error: retry once, then report
+        // it clearly instead of returning an empty translation.
+        let finish = choice.finish_reason.unwrap_or_default();
+        tracing::warn!("provider returned empty content (finish_reason={finish})");
+        if attempt < MAX_ATTEMPTS {
+            last_error = "model returned an empty answer".to_string();
+            continue;
+        }
+        return Err(ApiError::internal(
+            "model returned an empty answer (likely truncated by max_completion_tokens)",
+        ));
     }
 
     Err(ApiError::internal(last_error))
+}
+
+/// Extracts a human-readable message from common OpenAI-style error bodies.
+fn extract_error_message(body: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    value
+        .get("error")
+        .and_then(|error| {
+            error
+                .get("message")
+                .and_then(|m| m.as_str())
+                .or_else(|| error.as_str())
+        })
+        .or_else(|| value.get("message").and_then(|m| m.as_str()))
+        .map(|m| m.to_string())
 }

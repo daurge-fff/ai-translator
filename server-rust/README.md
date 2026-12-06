@@ -15,16 +15,39 @@ Measured on the development machine (release, `opt-level=z`, LTO, strip):
 
 | | Node | Rust |
 |---|---|---|
-| Runtime payload | 23 MB `node_modules` | single binary, ~6 MB |
-| `cargo test` | — | 21 tests, < 0.1 s |
+| Runtime payload | 23 MB `node_modules` | single binary, ~4.5 MB |
+| `cargo test` | — | 22 tests, < 0.1 s |
 
 ## Run locally
 
 ```bash
-cp .env.example .env        # set DEEPSEEK_API_KEY
+cp .env.example .env        # set DEPLOY_API_KEY
 cargo run
 # → http://127.0.0.1:3214/health
 ```
+
+### Provider
+
+The API talks to [deploy.com](https://deploy.com), which is OpenAI-compatible.
+Configuration:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DEPLOY_API_KEY` | — | bearer token; never logged |
+| `DEPLOY_API_BASE` | `https://api-cdn.deploy.com/api/v1` | base URL |
+| `DEPLOY_MODEL` | `deepseek-ai/deepseek-v4.1-flash-1017` | translation model |
+| `DEPLOY_MEDIA_MODEL` | `zai-org/glm-5.3-flash` | reserved for image/video |
+| `DEPLOY_REASONING_EFFORT` | `none` | `none` for translation, `high` for agents |
+
+Requests send `max_completion_tokens` (not the legacy `max_tokens`, which
+reasoning models reject) and `reasoning_effort`. The translation budget is 4096
+tokens because a reasoning model may spend part of it on hidden tokens before
+writing the answer.
+
+Note on `zai-org/glm-5.3-flash`: it reasons by default and returns
+`content: ""` with `finish_reason: "length"` when the budget is small. The
+client detects that case, retries once, and reports
+`model returned an empty answer` instead of showing an empty translation.
 
 `NODE_ENV=development` enables the auth bypass, so you can hit the API without a
 Google token:
@@ -49,7 +72,7 @@ Identical to the Node server:
 |---|---|---|
 | GET | `/health` | store status |
 | GET | `/api/config` | preset contexts |
-| POST | `/api/translate` | DeepSeek proxy |
+| POST | `/api/translate` | deploy.com proxy |
 | POST | `/api/translate/predict` | ghost text, soft-fails to `""` |
 | GET | `/api/ban/status` | `{ banned: bool, … }` |
 | GET | `/api/admin/incidents` | admin |
@@ -67,16 +90,16 @@ Identical to the Node server:
 
 ## Differences from the Node version
 
-Three intentional changes; everything else is byte-compatible.
+A few intentional changes; everything else is byte-compatible.
 
 1. **Notification and incident ids are unique.** Node used `Date.now()`, so two
    records created in the same millisecond shared an id and "mark as read"
    updated the wrong one. Rust appends a monotonic sequence:
    `1796586193412-0`. The client treats ids as opaque strings, so nothing
    breaks. Covered by `rapid_notifications_get_distinct_ids`.
-2. **DeepSeek calls are retried once** on network errors and 5xx. A 4xx is
-   returned immediately with the upstream message. Node failed on the first
-   error.
+2. **Provider calls are retried once** on network errors, 5xx, and empty
+   answers. A 4xx is returned immediately with the upstream message. Node
+   failed on the first error.
 3. **Google ID tokens are verified against Google's JWKS**, cached for an hour.
    Node's `verifyIdToken` did the same, but here the key cache is explicit so
    the check still works when Google is briefly unreachable. `GOOGLE_CLIENT_ID`
@@ -98,7 +121,7 @@ docker compose up -d --build
 
 `docker-compose.yml` binds to `127.0.0.1:3214`; put Caddy/nginx in front. The
 container is `debian:trixie-slim` with `ca-certificates` (needed for TLS to
-DeepSeek and Google) and runs as a non-root user.
+deploy.com and Google) and runs as a non-root user.
 
 Without `MONGO_URI` the store is in-memory and resets on restart — fine for a
 single box, not for anything you care about.

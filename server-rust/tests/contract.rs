@@ -21,8 +21,11 @@ fn test_config() -> Config {
         admin_emails: vec!["germangpt3@gmail.com".to_string()],
         allowed_origins: vec![],
         google_client_id: None,
-        deepseek_api_key: None,
-        deepseek_url: "http://127.0.0.1:9/chat/completions".to_string(),
+        api_key: None,
+        api_url: "http://127.0.0.1:9/chat/completions".to_string(),
+        model: "deepseek-ai/deepseek-v4.1-flash-1017".to_string(),
+        media_model: "zai-org/glm-5.3-flash".to_string(),
+        reasoning_effort: "none",
         mongo_uri: None,
     }
 }
@@ -141,7 +144,7 @@ async fn translation_without_key_fails_loudly() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         body["error"],
-        "DEEPSEEK_API_KEY is not configured on the server"
+        "DEPLOY_API_KEY is not configured on the server"
     );
 }
 
@@ -340,6 +343,58 @@ async fn bypass_mode_grants_admin_like_the_node_server() {
     assert_eq!(status, StatusCode::OK);
 }
 
+#[tokio::test]
+async fn empty_content_from_reasoning_model_is_reported_not_returned() {
+    // `zai-org/glm-5.3-flash` can spend the whole budget on hidden reasoning
+    // tokens and answer with content:"" and finish_reason:"length". Returning
+    // that verbatim would show an empty translation in the app.
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let hits_clone = hits.clone();
+    let upstream = tokio::spawn(async move {
+        let app = axum::Router::new().route(
+            "/chat/completions",
+            axum::routing::post(move || {
+                let hits = hits_clone.clone();
+                async move {
+                    hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    axum::Json(json!({
+                        "choices": [{
+                            "message": { "content": "", "reasoning_content": "thinking..." },
+                            "finish_reason": "length"
+                        }]
+                    }))
+                }
+            }),
+        );
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let mut config = test_config();
+    config.api_key = Some("test-key".to_string());
+    config.api_url = format!("http://127.0.0.1:{port}/chat/completions");
+    let router = app_with(config).await;
+
+    let (status, body) = send(
+        router,
+        "POST",
+        "/api/translate",
+        json!({ "sourceText": "привет", "targetLang": "English" }),
+    )
+    .await;
+
+    upstream.abort();
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        body["error"].as_str().unwrap().contains("empty answer"),
+        "error must explain the truncation, got {}",
+        body["error"]
+    );
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 #[test]
 fn admin_guard_rejects_non_admins() {
     let regular = contextual_translator_api::auth::User {
@@ -376,8 +431,13 @@ async fn translation_passes_context_and_parses_reply() {
             axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
                 let user: Value =
                     serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
-                assert_eq!(body["model"], "deepseek-chat");
+                assert_eq!(body["model"], "deepseek-ai/deepseek-v4.1-flash-1017");
                 assert_eq!(body["temperature"], 0.3);
+                assert_eq!(body["reasoning_effort"], "none");
+                // deploy.com prefers the new field and rejects legacy max_tokens
+                assert!(body.get("max_tokens").is_none());
+                assert_eq!(body["max_completion_tokens"], 4096);
+                assert_eq!(body["response_format"]["type"], "json_object");
                 assert_eq!(user["source_lang"], "Russian");
                 assert_eq!(user["target_lang"], "English");
                 assert_eq!(user["user_context"], "пишу американцу");
@@ -390,8 +450,8 @@ async fn translation_passes_context_and_parses_reply() {
     });
 
     let mut config = test_config();
-    config.deepseek_api_key = Some("test-key".to_string());
-    config.deepseek_url = format!("http://127.0.0.1:{port}/chat/completions");
+    config.api_key = Some("test-key".to_string());
+    config.api_url = format!("http://127.0.0.1:{port}/chat/completions");
     let router = app_with(config).await;
 
     let (status, body) = send(
@@ -442,8 +502,8 @@ async fn upstream_5xx_is_retried_then_reported() {
     });
 
     let mut config = test_config();
-    config.deepseek_api_key = Some("test-key".to_string());
-    config.deepseek_url = format!("http://127.0.0.1:{port}/chat/completions");
+    config.api_key = Some("test-key".to_string());
+    config.api_url = format!("http://127.0.0.1:{port}/chat/completions");
     let router = app_with(config).await;
 
     let (status, body) = send(

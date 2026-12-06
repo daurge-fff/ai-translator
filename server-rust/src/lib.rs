@@ -5,7 +5,7 @@
 
 pub mod auth;
 pub mod config;
-pub mod deepseek;
+pub mod provider;
 pub mod error;
 pub mod injection;
 pub mod ratelimit;

@@ -57,13 +57,13 @@ Translate text for the right audience and situation. The AI understands *who* yo
                               │ HTTPS
 ┌─────────────────────────────┼─────────────────────────────┐
 │                      Node.js API (Express)                │
-│  rate-limit → auth → injection-filter → DeepSeek proxy    │
+│  rate-limit → auth → injection-filter → deploy.com proxy  │
 │  admin incidents & ban lists (MongoDB / in-memory)        │
 └────────────────────────────────────────────────────────────┘
 ```
 
 - **Flutter** — cross-platform UI, Riverpod for state, Dio for HTTP, Drift for local DB.
-- **Node.js / Express** — secure proxy to DeepSeek; never exposes the model key to clients.
+- **Node.js / Express** — secure proxy to deploy.com; never exposes the model key to clients.
 - **MongoDB** — optional persistence for bans & incidents (graceful in-memory fallback).
 
 ## 🛠️ Tech stack
@@ -76,7 +76,7 @@ Translate text for the right audience and situation. The AI understands *who* yo
 | Networking | Dio |
 | Auth | google_sign_in (OAuth 2.0) |
 | Backend | Node.js, Express, express-rate-limit, mongoose |
-| AI | DeepSeek (via proxy) |
+| AI | deploy.com — `deepseek-ai/deepseek-v4.1-flash-1017` (via proxy) |
 | L10n | Custom `AppStrings` (EN default / RU) |
 
 ## 📁 Project structure
@@ -102,7 +102,7 @@ app/
 - Node.js **20+** (for the server)
 - Docker Desktop *(optional — MongoDB)*
 - Google Cloud OAuth **Client ID** for Android / iOS
-- DeepSeek **API key** — stored only in `server/.env`
+- deploy.com **API key** — stored only in `server/.env`
 
 ## 🚀 Getting started
 

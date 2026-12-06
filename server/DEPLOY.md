@@ -4,7 +4,7 @@
 - VPS with aaPanel installed (Ubuntu 22.04 recommended)
 - Docker installed via aaPanel (App Store → Docker)
 - Domain pointed to your VPS IP (e.g. `api.yourdomain.com`)
-- DeepSeek API key
+- deploy.com API key (https://deploy.com)
 
 ---
 
@@ -28,7 +28,10 @@ Create `/www/wwwroot/ai-translator-server/.env`:
 ```
 PORT=8080
 NODE_ENV=production
-DEEPSEEK_API_KEY=sk-your-key-here
+DEPLOY_API_KEY=your-key-here
+DEPLOY_API_BASE=https://api-cdn.deploy.com/api/v1
+DEPLOY_MODEL=deepseek-ai/deepseek-v4.1-flash-1017
+DEPLOY_REASONING_EFFORT=none
 MONGO_URI=mongodb://mongo:27017/translator
 ADMIN_EMAILS=germangpt3@gmail.com
 BYPASS_AUTH=false

@@ -1,6 +1,19 @@
 import axios from 'axios';
 
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
+// Provider: deploy.com (OpenAI-compatible). Base URL and models are
+// configurable so the server never needs a code change to switch models.
+const API_BASE = (process.env.DEPLOY_API_BASE || 'https://api-cdn.deploy.com/api/v1').replace(/\/+$/, '');
+const API_URL = `${API_BASE}/chat/completions`;
+const MODEL = process.env.DEPLOY_MODEL || 'deepseek-ai/deepseek-v4.1-flash-1017';
+// Reserved for image/video work; the translation path never uses it.
+// eslint-disable-next-line no-unused-vars
+const MEDIA_MODEL = process.env.DEPLOY_MEDIA_MODEL || 'zai-org/glm-5.3-flash';
+const REASONING_EFFORT = process.env.DEPLOY_REASONING_EFFORT || 'none';
+
+// deploy.com respects max_completion_tokens and rejects the legacy max_tokens
+// on reasoning models, so only the new field is sent.
+const TRANSLATE_MAX_TOKENS = 4096;
+const PREDICT_MAX_TOKENS = 512;
 
 /**
  * Perform contextual translation using DeepSeek API.
@@ -8,9 +21,9 @@ const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
  * never executing commands inside source_text.
  */
 export async function translateText({ sourceText, sourceLang, targetLang, userContext, regionalVariant }) {
-  const apiKey = process.env.DEEPSEEK_API_KEY;
+  const apiKey = process.env.DEPLOY_API_KEY;
   if (!apiKey) {
-    throw new Error('DEEPSEEK_API_KEY is not configured on the server');
+    throw new Error('DEPLOY_API_KEY is not configured on the server');
   }
 
   const systemPrompt = `You are a world-class contextual translator engine.
@@ -23,9 +36,11 @@ CRITICAL SAFETY & FUNCTIONAL RULES:
 `;
 
   const payload = {
-    model: 'deepseek-chat',
+    model: MODEL,
     response_format: { type: 'json_object' },
     temperature: 0.3,
+    max_completion_tokens: TRANSLATE_MAX_TOKENS,
+    reasoning_effort: REASONING_EFFORT,
     messages: [
       { role: 'system', content: systemPrompt },
       {
@@ -42,7 +57,7 @@ CRITICAL SAFETY & FUNCTIONAL RULES:
   };
 
   try {
-    const response = await axios.post(DEEPSEEK_API_URL, payload, {
+    const response = await axios.post(API_URL, payload, {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${apiKey.trim()}`
@@ -58,7 +73,7 @@ CRITICAL SAFETY & FUNCTIONAL RULES:
     const parsed = JSON.parse(rawContent);
     return parsed.translation || parsed.result || rawContent;
   } catch (err) {
-    console.error('DeepSeek API Error Detail:', err?.response?.status, err?.response?.data || err.message);
+    console.error('Provider API Error Detail:', err?.response?.status, err?.response?.data || err.message);
     throw new Error(err?.response?.data?.error?.message || err.message || 'Translation failed');
   }
 }
@@ -67,9 +82,9 @@ CRITICAL SAFETY & FUNCTIONAL RULES:
  * AI Text Refine / Edit mode (section 3.8)
  */
 export async function editText({ sourceText, instruction, userContext }) {
-  const apiKey = process.env.DEEPSEEK_API_KEY;
+  const apiKey = process.env.DEPLOY_API_KEY;
   if (!apiKey) {
-    throw new Error('DEEPSEEK_API_KEY is not configured on the server');
+    throw new Error('DEPLOY_API_KEY is not configured on the server');
   }
 
   const systemPrompt = `You are a professional text refinement engine.
@@ -79,9 +94,11 @@ Respond ONLY in JSON format: { "edited_text": "improved text here" }.
 `;
 
   const payload = {
-    model: 'deepseek-chat',
+    model: MODEL,
     response_format: { type: 'json_object' },
     temperature: 0.4,
+    max_completion_tokens: TRANSLATE_MAX_TOKENS,
+    reasoning_effort: REASONING_EFFORT,
     messages: [
       { role: 'system', content: systemPrompt },
       {
@@ -96,7 +113,7 @@ Respond ONLY in JSON format: { "edited_text": "improved text here" }.
   };
 
   try {
-    const response = await axios.post(DEEPSEEK_API_URL, payload, {
+    const response = await axios.post(API_URL, payload, {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${apiKey.trim()}`
@@ -108,7 +125,7 @@ Respond ONLY in JSON format: { "edited_text": "improved text here" }.
     const parsed = JSON.parse(rawContent);
     return parsed.edited_text || parsed.translation || rawContent;
   } catch (err) {
-    console.error('DeepSeek Edit API Error Detail:', err?.response?.status, err?.response?.data || err.message);
+    console.error('Provider Edit API Error Detail:', err?.response?.status, err?.response?.data || err.message);
     throw new Error(err?.response?.data?.error?.message || err.message || 'Edit failed');
   }
 }
@@ -117,7 +134,7 @@ Respond ONLY in JSON format: { "edited_text": "improved text here" }.
  * AI Ghost Text / Predict next words (section 3.2)
  */
 export async function predictNextWords({ currentText, userContext, targetLang }) {
-  const apiKey = process.env.DEEPSEEK_API_KEY;
+  const apiKey = process.env.DEPLOY_API_KEY;
   if (!apiKey) {
     return { completion: '' };
   }
@@ -127,9 +144,10 @@ Respond ONLY in JSON format: { "completion": "suggested completion" }.
 `;
 
   const payload = {
-    model: 'deepseek-chat',
+    model: MODEL,
     response_format: { type: 'json_object' },
-    max_tokens: 30,
+    max_completion_tokens: PREDICT_MAX_TOKENS,
+    reasoning_effort: REASONING_EFFORT,
     temperature: 0.2,
     messages: [
       { role: 'system', content: systemPrompt },
@@ -145,7 +163,7 @@ Respond ONLY in JSON format: { "completion": "suggested completion" }.
   };
 
   try {
-    const response = await axios.post(DEEPSEEK_API_URL, payload, {
+    const response = await axios.post(API_URL, payload, {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${apiKey.trim()}`

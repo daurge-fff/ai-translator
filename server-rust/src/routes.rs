@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{require_admin, User};
-use crate::deepseek::{predict_next_words, translate, TranslateRequest};
+use crate::provider::{predict_next_words, translate, TranslateRequest};
 use crate::error::{ApiError, ApiResult};
 use crate::store::{now_iso, Ban, Warning};
 use crate::AppState;
