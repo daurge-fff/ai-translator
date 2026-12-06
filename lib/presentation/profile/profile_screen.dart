@@ -9,6 +9,7 @@ import '../../core/layout.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/l10n/locale_provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/flag_cache.dart';
 import '../../core/theme/liquid_glass.dart';
 import '../../data/remote/api_client.dart';
 import '../../providers/auth_provider.dart';
@@ -127,9 +128,9 @@ class ProfileScreen extends ConsumerWidget {
             panel(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(children: [
-                _LangFlagButton(flag: const Text('🇺🇸', style: TextStyle(fontSize: 20)), label: 'EN', isSelected: Localizations.localeOf(context).languageCode == 'en', accent: accent, isDark: isDark, onTap: () => ref.read(localeProvider.notifier).setLocale(const Locale('en'))),
+                _LangFlagButton(flag: const LanguageFlag(emoji: '🇺🇸', size: 26), label: 'EN', isSelected: Localizations.localeOf(context).languageCode == 'en', accent: accent, isDark: isDark, onTap: () => ref.read(localeProvider.notifier).setLocale(const Locale('en'))),
                 const SizedBox(width: 10),
-                _LangFlagButton(flag: _RuFlag(), label: 'RU', isSelected: Localizations.localeOf(context).languageCode == 'ru', accent: accent, isDark: isDark, onTap: () => ref.read(localeProvider.notifier).setLocale(const Locale('ru'))),
+                _LangFlagButton(flag: const LanguageFlag(emoji: '🇷🇺', size: 26), label: 'RU', isSelected: Localizations.localeOf(context).languageCode == 'ru', accent: accent, isDark: isDark, onTap: () => ref.read(localeProvider.notifier).setLocale(const Locale('ru'))),
               ]),
             ),
             const SizedBox(height: 20),
@@ -335,20 +336,6 @@ class _BanBanner extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-class _RuFlag extends StatelessWidget {
-  const _RuFlag();
-
-  @override
-  Widget build(BuildContext context) {
-    return Image.asset(
-      'assets/flag_ru.png',
-      width: 36, height: 26,
-      fit: BoxFit.contain,
-      errorBuilder: (_, __, ___) => const Text('🇷🇺', style: TextStyle(fontSize: 20)),
     );
   }
 }

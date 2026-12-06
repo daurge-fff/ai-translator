@@ -9,6 +9,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../../core/layout.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/constants/languages.dart';
+import '../../core/theme/flag_cache.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/liquid_glass.dart';
 import '../../providers/translation_provider.dart';
@@ -175,7 +176,7 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> {
 
     LanguageItem? langItemByName(String langName) {
       for (final l in WorldLanguages.list) {
-        if (l.name == langName || l.displayName(isRu) == langName) return l;
+        if (l.answersTo(langName)) return l;
       }
       return null;
     }
@@ -241,7 +242,7 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> {
                               Padding(
                                 padding: const EdgeInsets.only(right: 4),
                                 child: langItemByName(trState.sourceLang) != null
-                                    ? languageFlagWidget(langItemByName(trState.sourceLang)!, size: 14)
+                                    ? LanguageFlag(emoji: langItemByName(trState.sourceLang)!.flag, size: 14)
                                     : const SizedBox.shrink(),
                               ),
                             Flexible(
@@ -283,7 +284,7 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> {
                             Padding(
                               padding: const EdgeInsets.only(right: 4),
                               child: langItemByName(trState.targetLang) != null
-                                  ? languageFlagWidget(langItemByName(trState.targetLang)!, size: 14)
+                                  ? LanguageFlag(emoji: langItemByName(trState.targetLang)!.flag, size: 14)
                                   : const SizedBox.shrink(),
                             ),
                             Flexible(

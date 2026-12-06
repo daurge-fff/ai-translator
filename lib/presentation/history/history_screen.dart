@@ -6,6 +6,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../../core/layout.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/constants/languages.dart';
+import '../../core/theme/flag_cache.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/liquid_glass.dart';
 import '../../data/local/database.dart';
@@ -218,7 +219,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
                         LanguageItem? langItemFor(String langName) {
                           for (final l in WorldLanguages.list) {
-                            if (l.name == langName) return l;
+                            if (l.answersTo(langName)) return l;
                           }
                           return null;
                         }
@@ -243,7 +244,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                 Row(
                                   children: [
                                     if (langItemFor(item.sourceLang) != null)
-                                      languageFlagWidget(langItemFor(item.sourceLang)!, size: 12),
+                                      LanguageFlag(emoji: langItemFor(item.sourceLang)!.flag, size: 12),
                                     const SizedBox(width: 3),
                                     Flexible(
                                       child: Text(
@@ -268,7 +269,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                       ),
                                     ),
                                     if (langItemFor(item.targetLang) != null)
-                                      languageFlagWidget(langItemFor(item.targetLang)!, size: 12),
+                                      LanguageFlag(emoji: langItemFor(item.targetLang)!.flag, size: 12),
                                     const SizedBox(width: 3),
                                     Flexible(
                                       child: Text(
