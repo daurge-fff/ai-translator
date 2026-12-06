@@ -1,0 +1,126 @@
+//! Contextual Translator API — Rust/axum rewrite of `server/`.
+//!
+//! Drop-in replacement for the Node/Express backend: same routes, same JSON
+//! shapes, same auth bypass rules. The Flutter client needs no changes.
+
+pub mod auth;
+pub mod config;
+pub mod deepseek;
+pub mod error;
+pub mod injection;
+pub mod ratelimit;
+pub mod routes;
+pub mod store;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::{
+    http::HeaderValue,
+    middleware,
+    routing::{delete, get, post},
+    Router,
+};
+use tower_http::cors::{Any, CorsLayer};
+use tower_http::trace::TraceLayer;
+
+use crate::auth::CertCache;
+use crate::config::Config;
+use crate::ratelimit::RateLimiter;
+
+pub struct AppState {
+    pub config: Config,
+    pub store: Arc<store::Store>,
+    pub http: reqwest::Client,
+    pub certs: CertCache,
+    pub rate_limiter: RateLimiter,
+}
+
+/// Builds the fully wired application state and router.
+///
+/// Config is passed in explicitly (instead of read from the environment here)
+/// so tests can spin up isolated instances without touching process globals.
+pub async fn build_from_config(config: Config) -> Arc<AppState> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(35))
+        .user_agent("contextual-translator-api/2.0")
+        .build()
+        .expect("reqwest client");
+
+    let store = store::Store::connect(&config).await;
+
+    Arc::new(AppState {
+        certs: CertCache::new(http.clone()),
+        store,
+        http,
+        rate_limiter: RateLimiter::default(),
+        config,
+    })
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    let api = Router::new()
+        .route("/translate", post(routes::translate_route))
+        .route("/translate/predict", post(routes::predict_route))
+        .route("/config", get(routes::config))
+        .route("/ban/status", get(routes::ban_status))
+        .route("/admin/incidents", get(routes::admin_incidents))
+        .route("/admin/access-control", get(routes::admin_access_control))
+        .route("/admin/bans", post(routes::admin_add_ban))
+        .route(
+            "/admin/bans/{kind}/{value}",
+            delete(routes::admin_remove_ban),
+        )
+        .route("/admin/bans/check", get(routes::admin_ban_check))
+        .route("/admin/warnings", get(routes::admin_warnings))
+        .route(
+            "/admin/warnings/dismiss",
+            post(routes::admin_dismiss_warning),
+        )
+        .route("/notifications", get(routes::notifications_list))
+        .route("/notifications/all", get(routes::notifications_all))
+        .route("/notifications/send", post(routes::notifications_send))
+        .route(
+            "/notifications/{id}/read",
+            post(routes::notifications_mark_read),
+        )
+        .route("/notifications/{id}", delete(routes::notifications_delete))
+        // Layers wrap from the inside out: injection runs after auth so an
+        // incident record can carry the verified user, matching Node's order.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            injection::injection_filter,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    Router::new()
+        .route("/health", get(routes::health))
+        .nest("/api", api)
+        .fallback(routes::not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            ratelimit::rate_limit,
+        ))
+        .layer(cors_layer(&state.config))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+fn cors_layer(config: &Config) -> CorsLayer {
+    let common = CorsLayer::new().allow_methods(Any).allow_headers(Any);
+
+    if config.allowed_origins.is_empty() {
+        return common.allow_origin(Any);
+    }
+
+    let origins = config
+        .allowed_origins
+        .iter()
+        .filter_map(|origin| origin.parse::<HeaderValue>().ok())
+        .collect::<Vec<_>>();
+
+    common.allow_origin(origins).allow_credentials(true)
+}

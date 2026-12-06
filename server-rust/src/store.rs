@@ -1,0 +1,582 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use mongodb::bson::{doc, Document};
+use mongodb::{Client, Database};
+use serde::{Deserialize, Serialize};
+use tokio::sync::RwLock;
+
+use crate::config::Config;
+
+const MAX_NOTIFICATIONS: usize = 200;
+const MAX_INCIDENTS: usize = 100;
+
+/// A ban entry. `type` is one of `user`, `device`, `ip`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ban {
+    pub value: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(rename = "warningMessage", default)]
+    pub warning_message: String,
+    #[serde(rename = "bannedAt", default)]
+    pub banned_at: String,
+    #[serde(rename = "bannedBy", default)]
+    pub banned_by: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Option<String>,
+}
+
+impl Ban {
+    pub fn is_active(&self) -> bool {
+        expires_at_is_active(self.expires_at.as_deref())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Warning {
+    pub value: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(rename = "createdAt", default)]
+    pub created_at: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub dismissed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Notification {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    #[serde(rename = "targetEmail")]
+    pub target_email: Option<String>,
+    #[serde(rename = "targetDeviceId")]
+    pub target_device_id: Option<String>,
+    #[serde(rename = "createdAt", default)]
+    pub created_at: String,
+    #[serde(rename = "readBy", default)]
+    pub read_by: Vec<String>,
+    #[serde(rename = "sentBy", default)]
+    pub sent_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Incident {
+    pub id: String,
+    pub timestamp: String,
+    pub user: String,
+    #[serde(rename = "deviceId")]
+    pub device_id: String,
+    pub ip: String,
+    pub snippet: String,
+    pub pattern: String,
+    pub severity: String,
+}
+
+#[derive(Default)]
+struct Inner {
+    bans: HashMap<String, Ban>,
+    warnings: HashMap<String, Warning>,
+    notifications: Vec<Notification>,
+    incidents: Vec<Incident>,
+}
+
+/// Durable store: reads are served from memory, every mutation is also
+/// written through to MongoDB when it is configured.
+///
+/// If MongoDB is unreachable the store degrades to memory-only, exactly like
+/// the Node implementation.
+pub struct Store {
+    inner: RwLock<Inner>,
+    mongo: Option<Mongo>,
+}
+
+struct Mongo {
+    db: Database,
+}
+
+fn ban_key(kind: &str, value: &str) -> String {
+    if kind == "user" {
+        format!("user:{}", value.to_lowercase())
+    } else {
+        format!("{}:{}", kind, value)
+    }
+}
+
+fn expires_at_is_active(expires_at: Option<&str>) -> bool {
+    match expires_at {
+        None => true,
+        Some(raw) if raw.trim().is_empty() => true,
+        Some(raw) => {
+            // Accept both RFC 3339 (`...Z`, `...+03:00`) and bare local
+            // timestamps, matching what `new Date(x)` accepts in the Node
+            // version. An unparseable value counts as "no expiry".
+            if let Ok(when) = DateTime::parse_from_rfc3339(raw) {
+                return when.with_timezone(&Utc) > Utc::now();
+            }
+            if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f") {
+                return naive.and_utc() > Utc::now();
+            }
+            true
+        }
+    }
+}
+
+pub fn now_iso() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+static ID_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Monotonic, collision-free id.
+///
+/// The Node version used `Date.now()`, so two notifications (or two blocked
+/// prompts) created within the same millisecond shared an id — which made
+/// "mark as read" hit the wrong record. A sequence suffix fixes that while
+/// keeping the value a plain string the client already treats as opaque.
+pub fn new_id() -> String {
+    let sequence = ID_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{}", Utc::now().timestamp_millis(), sequence)
+}
+
+impl Store {
+    pub async fn connect(config: &Config) -> Arc<Self> {
+        let mongo = match &config.mongo_uri {
+            None => {
+                tracing::info!("store: in-memory only (no MONGO_URI)");
+                None
+            }
+            Some(uri) => match connect_mongo(uri).await {
+                Ok(m) => {
+                    tracing::info!("store: MongoDB persistence enabled");
+                    Some(m)
+                }
+                Err(err) => {
+                    tracing::warn!("store: MongoDB unavailable, falling back to memory: {err}");
+                    None
+                }
+            },
+        };
+
+        let store = Arc::new(Self {
+            inner: RwLock::new(Inner::default()),
+            mongo,
+        });
+
+        if store.mongo.is_some() {
+            if let Err(err) = store.load_from_mongo().await {
+                tracing::warn!("store: failed to load from MongoDB: {err}");
+            }
+        }
+
+        store
+    }
+
+    pub fn mongo_enabled(&self) -> bool {
+        self.mongo.is_some()
+    }
+
+    pub async fn status(&self) -> serde_json::Value {
+        let inner = self.inner.read().await;
+        serde_json::json!({
+            "mongoEnabled": self.mongo.is_some(),
+            "ready": self.mongo.is_some(),
+            "bans": inner.bans.len(),
+            "warnings": inner.warnings.len(),
+            "notifications": inner.notifications.len(),
+            "incidents": inner.incidents.len(),
+        })
+    }
+
+    // ── Bans ────────────────────────────────────────────────────────────────
+
+    /// Ban lookup used by the translator and ban-status route.
+    pub async fn active_ban(&self, email: &str, device_id: &str) -> Option<Ban> {
+        let inner = self.inner.read().await;
+        let by_user = inner.bans.get(&ban_key("user", email));
+        let by_device = inner.bans.get(&ban_key("device", device_id));
+        by_user
+            .filter(|b| b.is_active())
+            .or_else(|| by_device.filter(|b| b.is_active()))
+            .cloned()
+    }
+
+    pub async fn get_ban(&self, kind: &str, value: &str) -> Option<Ban> {
+        let inner = self.inner.read().await;
+        inner.bans.get(&ban_key(kind, value)).cloned()
+    }
+
+    /// Active bans grouped by type, shaped as `{ value: ban }` maps so the
+    /// Flutter admin screen can iterate them directly.
+    pub async fn access_control(&self) -> serde_json::Value {
+        let inner = self.inner.read().await;
+        let mut users: HashMap<String, Ban> = HashMap::new();
+        let mut devices: HashMap<String, Ban> = HashMap::new();
+        let mut ips: HashMap<String, Ban> = HashMap::new();
+
+        for ban in inner.bans.values() {
+            if !ban.is_active() {
+                continue;
+            }
+            match ban.kind.as_str() {
+                "user" => {
+                    users.insert(ban.value.clone(), ban.clone());
+                }
+                "device" => {
+                    devices.insert(ban.value.clone(), ban.clone());
+                }
+                _ => {
+                    ips.insert(ban.value.clone(), ban.clone());
+                }
+            }
+        }
+
+        serde_json::json!({
+            "bannedUsers": users,
+            "bannedDevices": devices,
+            "bannedIPs": ips,
+        })
+    }
+
+    pub async fn add_ban(&self, ban: Ban) {
+        let key = ban_key(&ban.kind, &ban.value);
+        {
+            let mut inner = self.inner.write().await;
+            inner.bans.insert(key.clone(), ban.clone());
+        }
+        if let Some(mongo) = &self.mongo {
+            let collection = mongo.db.collection::<Document>("bans");
+            let document = doc! {
+                "_key": &key,
+                "value": &ban.value,
+                "type": &ban.kind,
+                "reason": &ban.reason,
+                "warningMessage": &ban.warning_message,
+                "bannedAt": &ban.banned_at,
+                "bannedBy": &ban.banned_by,
+                "expiresAt": ban.expires_at.clone(),
+            };
+            if let Err(err) = collection
+                .replace_one(doc! { "_key": &key }, document)
+                .upsert(true)
+                .await
+            {
+                tracing::error!("store: add_ban persist failed: {err}");
+            }
+        }
+    }
+
+    pub async fn remove_ban(&self, kind: &str, value: &str) {
+        let key = ban_key(kind, value);
+        {
+            let mut inner = self.inner.write().await;
+            inner.bans.remove(&key);
+            inner.warnings.remove(&key);
+        }
+        if let Some(mongo) = &self.mongo {
+            let _ = mongo
+                .db
+                .collection::<Document>("bans")
+                .delete_one(doc! { "_key": &key })
+                .await;
+            let _ = mongo
+                .db
+                .collection::<Document>("warnings")
+                .delete_one(doc! { "_key": &key })
+                .await;
+        }
+    }
+
+    // ── Warnings ────────────────────────────────────────────────────────────
+
+    pub async fn add_warning(&self, warning: Warning) {
+        let key = ban_key(&warning.kind, &warning.value);
+        {
+            let mut inner = self.inner.write().await;
+            inner.warnings.insert(key.clone(), warning.clone());
+        }
+        if let Some(mongo) = &self.mongo {
+            let document = doc! {
+                "_key": &key,
+                "value": &warning.value,
+                "type": &warning.kind,
+                "message": &warning.message,
+                "createdAt": &warning.created_at,
+                "expiresAt": warning.expires_at.clone(),
+                "dismissed": false,
+            };
+            if let Err(err) = mongo
+                .db
+                .collection::<Document>("warnings")
+                .replace_one(doc! { "_key": &key }, document)
+                .upsert(true)
+                .await
+            {
+                tracing::error!("store: add_warning persist failed: {err}");
+            }
+        }
+    }
+
+    pub async fn dismiss_warning(&self, kind: &str, value: &str) {
+        let key = ban_key(kind, value);
+        {
+            let mut inner = self.inner.write().await;
+            if let Some(entry) = inner.warnings.get_mut(&key) {
+                entry.dismissed = true;
+            }
+        }
+        if let Some(mongo) = &self.mongo {
+            let _ = mongo
+                .db
+                .collection::<Document>("warnings")
+                .update_one(
+                    doc! { "_key": &key },
+                    doc! { "$set": { "dismissed": true } },
+                )
+                .await;
+        }
+    }
+
+    /// Warnings still in force for the given user/device.
+    pub async fn active_warnings(
+        &self,
+        email: Option<&str>,
+        device_id: Option<&str>,
+    ) -> Vec<Warning> {
+        let inner = self.inner.read().await;
+        let email = email.map(|e| e.to_lowercase());
+        inner
+            .warnings
+            .values()
+            .filter(|warning| {
+                !warning.dismissed && expires_at_is_active(warning.expires_at.as_deref())
+            })
+            .filter(|warning| match warning.kind.as_str() {
+                "user" => email
+                    .as_deref()
+                    .map(|e| warning.value.to_lowercase() == e)
+                    .unwrap_or(false),
+                "device" => device_id.map(|d| warning.value == d).unwrap_or(false),
+                _ => false,
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Raw notifications visible to a given user, annotated with `isRead`.
+    pub async fn notifications_for(&self, email: &str, device_id: &str) -> Vec<serde_json::Value> {
+        let inner = self.inner.read().await;
+        inner
+            .notifications
+            .iter()
+            .filter(|n| match &n.target_email {
+                Some(target) => target == email,
+                None => true,
+            })
+            .filter(|n| match &n.target_device_id {
+                Some(target) => target == device_id,
+                None => true,
+            })
+            .map(|n| {
+                let mut value = serde_json::to_value(n).unwrap_or_else(|_| serde_json::json!({}));
+                let read = n.read_by.iter().any(|e| e == email);
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("isRead".to_string(), serde_json::Value::Bool(read));
+                }
+                value
+            })
+            .collect()
+    }
+
+    pub async fn all_notifications(&self) -> Vec<Notification> {
+        self.inner.read().await.notifications.clone()
+    }
+
+    pub async fn add_notification(&self, notification: Notification) {
+        {
+            let mut inner = self.inner.write().await;
+            inner.notifications.insert(0, notification.clone());
+            if inner.notifications.len() > MAX_NOTIFICATIONS {
+                inner.notifications.truncate(MAX_NOTIFICATIONS);
+            }
+        }
+        if let Some(mongo) = &self.mongo {
+            let document = doc! {
+                "_key": &notification.id,
+                "title": &notification.title,
+                "body": &notification.body,
+                "targetEmail": notification.target_email.clone(),
+                "targetDeviceId": notification.target_device_id.clone(),
+                "createdAt": &notification.created_at,
+                "readBy": notification.read_by.clone(),
+                "sentBy": &notification.sent_by,
+            };
+            if let Err(err) = mongo
+                .db
+                .collection::<Document>("notifications")
+                .insert_one(document)
+                .await
+            {
+                tracing::error!("store: add_notification persist failed: {err}");
+            }
+        }
+    }
+
+    pub async fn delete_notification(&self, id: &str) {
+        {
+            let mut inner = self.inner.write().await;
+            inner.notifications.retain(|n| n.id != id);
+        }
+        if let Some(mongo) = &self.mongo {
+            let _ = mongo
+                .db
+                .collection::<Document>("notifications")
+                .delete_one(doc! { "_key": id })
+                .await;
+        }
+    }
+
+    pub async fn mark_notification_read(&self, id: &str, email: &str) {
+        {
+            let mut inner = self.inner.write().await;
+            if let Some(notification) = inner.notifications.iter_mut().find(|n| n.id == id) {
+                if !notification.read_by.iter().any(|e| e == email) {
+                    notification.read_by.push(email.to_string());
+                }
+            }
+        }
+        if let Some(mongo) = &self.mongo {
+            let _ = mongo
+                .db
+                .collection::<Document>("notifications")
+                .update_one(
+                    doc! { "_key": id },
+                    doc! { "$addToSet": { "readBy": email } },
+                )
+                .await;
+        }
+    }
+
+    // ── Incidents ───────────────────────────────────────────────────────────
+
+    pub async fn incidents(&self) -> Vec<Incident> {
+        self.inner.read().await.incidents.clone()
+    }
+
+    pub async fn add_incident(&self, incident: Incident) {
+        {
+            let mut inner = self.inner.write().await;
+            inner.incidents.insert(0, incident.clone());
+            if inner.incidents.len() > MAX_INCIDENTS {
+                inner.incidents.truncate(MAX_INCIDENTS);
+            }
+        }
+        if let Some(mongo) = &self.mongo {
+            let document = doc! {
+                "_key": &incident.id,
+                "timestamp": &incident.timestamp,
+                "user": &incident.user,
+                "deviceId": &incident.device_id,
+                "ip": &incident.ip,
+                "snippet": &incident.snippet,
+                "pattern": &incident.pattern,
+                "severity": &incident.severity,
+            };
+            if let Err(err) = mongo
+                .db
+                .collection::<Document>("incidents")
+                .insert_one(document)
+                .await
+            {
+                tracing::error!("store: add_incident persist failed: {err}");
+            }
+        }
+    }
+
+    // ── Mongo bootstrap ─────────────────────────────────────────────────────
+
+    async fn load_from_mongo(&self) -> mongodb::error::Result<()> {
+        let Some(mongo) = &self.mongo else {
+            return Ok(());
+        };
+
+        let bans: Vec<Ban> = mongo
+            .db
+            .collection::<Ban>("bans")
+            .find(doc! {})
+            .await?
+            .try_collect()
+            .await?;
+
+        let warnings: Vec<Warning> = mongo
+            .db
+            .collection::<Warning>("warnings")
+            .find(doc! {})
+            .await?
+            .try_collect()
+            .await?;
+
+        let notifications: Vec<Notification> = mongo
+            .db
+            .collection::<Notification>("notifications")
+            .find(doc! {})
+            .sort(doc! { "createdAt": -1 })
+            .limit(MAX_NOTIFICATIONS as i64)
+            .await?
+            .try_collect()
+            .await?;
+
+        let incidents: Vec<Incident> = mongo
+            .db
+            .collection::<Incident>("incidents")
+            .find(doc! {})
+            .sort(doc! { "timestamp": -1 })
+            .limit(MAX_INCIDENTS as i64)
+            .await?
+            .try_collect()
+            .await?;
+
+        let mut inner = self.inner.write().await;
+        for ban in bans {
+            inner.bans.insert(ban_key(&ban.kind, &ban.value), ban);
+        }
+        for warning in warnings {
+            inner
+                .warnings
+                .insert(ban_key(&warning.kind, &warning.value), warning);
+        }
+        inner.notifications = notifications;
+        inner.incidents = incidents;
+
+        tracing::info!(
+            "store: loaded {} bans, {} warnings, {} notifications, {} incidents",
+            inner.bans.len(),
+            inner.warnings.len(),
+            inner.notifications.len(),
+            inner.incidents.len()
+        );
+
+        Ok(())
+    }
+}
+
+use futures_util::TryStreamExt;
+
+async fn connect_mongo(uri: &str) -> Result<Mongo, mongodb::error::Error> {
+    let client = Client::with_uri_str(uri).await?;
+    let db = match client.default_database() {
+        Some(db) => db,
+        None => client.database("translator"),
+    };
+    // Probe the connection so a bad URI fails at startup, not on first write.
+    db.run_command(doc! { "ping": 1 }).await?;
+    Ok(Mongo { db })
+}

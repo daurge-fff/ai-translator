@@ -1,0 +1,9 @@
+services:
+  api:
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3214:3214"
+    # No volume is needed: state lives in MongoDB. Without MONGO_URI the store
+    # is in-memory and resets on every restart.
