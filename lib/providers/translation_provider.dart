@@ -74,6 +74,31 @@ class TranslationNotifier extends StateNotifier<TranslationState> {
     });
   }
 
+  /// Loads a past translation into the screen without translating it again.
+  ///
+  /// Opening an entry in history should show exactly what was produced at the
+  /// time, with its languages and situation, and there is no reason to spend a
+  /// request reproducing a result we already have. Any timer from typing is
+  /// cancelled so a stale request cannot overwrite it.
+  void restore({
+    required String sourceText,
+    required String translatedText,
+    required String sourceLang,
+    required String targetLang,
+    String userContext = '',
+    String regionalVariant = '',
+  }) {
+    _debounceTimer?.cancel();
+    state = TranslationState(
+      sourceText: sourceText,
+      translatedText: translatedText,
+      sourceLang: sourceLang,
+      targetLang: targetLang,
+      userContext: userContext,
+      regionalVariant: regionalVariant,
+    );
+  }
+
   void setSourceText(String text) {
     state = state.copyWith(sourceText: text, errorMessage: null);
 

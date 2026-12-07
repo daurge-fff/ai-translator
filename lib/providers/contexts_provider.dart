@@ -24,26 +24,26 @@ class ContextsNotifier extends StateNotifier<List<ContextTemplateModel>> {
       : super([
           ContextTemplateModel(
             id: 1,
-            title: 'Американцу в Slack',
-            contextText: 'Разговорный формат, США, дружелюбный деловой тон',
+            title: 'To an American in Slack',
+            contextText: 'Casual format, US, friendly business tone',
             isPinned: true,
           ),
           ContextTemplateModel(
             id: 2,
-            title: 'Домашка по UK English',
-            contextText: 'Британский английский, академический стиль',
+            title: 'UK English homework',
+            contextText: 'British English, academic style',
             isPinned: true,
           ),
           ContextTemplateModel(
             id: 3,
-            title: 'Официальная деловая переписка',
-            contextText: 'Строгий бизнес-стиль, вежливое обращение',
+            title: 'Formal business email',
+            contextText: 'Strict business tone, formal address',
             isPinned: false,
           ),
           ContextTemplateModel(
             id: 4,
-            title: 'Разговорный сленг',
-            contextText: 'Неформальное общение, молодежный сленг',
+            title: 'Everyday slang',
+            contextText: 'Informal, colloquial, youth slang',
             isPinned: false,
           ),
         ]) {

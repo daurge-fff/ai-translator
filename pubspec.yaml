@@ -1,7 +1,7 @@
 name: ai_translator
 description: "Cross-platform Contextual AI Translator with Liquid Glass design."
 publish_to: 'none'
-version: 1.0.0+16
+version: 1.2.0+18
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -67,3 +67,10 @@ flutter:
   uses-material-design: true
   assets:
     - assets/flag_ru.png
+
+  fonts:
+    # Variable family: one file covers weights 100-900 and optical sizes 14-32.
+    # Latin and Cyrillic, so both interface languages use the same face.
+    - family: MedeoSans
+      fonts:
+        - asset: assets/fonts/MedeoSans-Variable.ttf

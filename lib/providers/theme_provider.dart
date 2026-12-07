@@ -6,7 +6,6 @@ enum BrandAccentColor {
   blue(Color(0xFF007AFF), 'Blue'),
   indigo(Color(0xFF5856D6), 'Indigo'),
   purple(Color(0xFFAF52DE), 'Purple'),
-  pink(Color(0xFFFF2D55), 'Pink'),
   red(Color(0xFFFF3B30), 'Red'),
   orange(Color(0xFFFF9500), 'Orange'),
   green(Color(0xFF34C759), 'Green'),
