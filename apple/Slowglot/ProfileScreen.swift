@@ -208,6 +208,8 @@ struct ProfileScreen: View {
         @Bindable var preferences = preferences
 
         Section {
+            // `.switch` is the iOS switch. Without it a `Toggle` inside a `Form`
+            // can render as a trailing checkmark, which reads as a checkbox.
             Toggle(isOn: $preferences.autoTranslate) {
                 Label {
                     Text(strings.autoTranslate)
@@ -215,6 +217,7 @@ struct ProfileScreen: View {
                     SettingsIcon(symbol: "text.append", tint: .orange)
                 }
             }
+            .toggleStyle(.switch)
 
             Toggle(isOn: $preferences.haptics) {
                 Label {
@@ -223,6 +226,7 @@ struct ProfileScreen: View {
                     SettingsIcon(symbol: "hand.tap.fill", tint: .purple)
                 }
             }
+            .toggleStyle(.switch)
         } header: {
             Text(strings.translation)
         } footer: {
@@ -471,7 +475,7 @@ private struct AccentRow: View {
             // iPhone, so they scroll. A fixed row overflows the section instead,
             // which is what made the circles run past the card edge.
             ScrollView(.horizontal) {
-                HStack(spacing: 10) {
+                HStack(spacing: 6) {
                     ForEach(Preferences.Accent.allCases) { accent in
                     Button {
                         preferences.choose(accent)
@@ -482,12 +486,14 @@ private struct AccentRow: View {
                             .frame(width: 22, height: 22)
                             .overlay {
                                 if preferences.accent == accent {
+                                    // The ring lives inside a 28-point box, so
+                                    // nothing is clipped by the row's height.
                                     Circle()
                                         .strokeBorder(.primary.opacity(0.55), lineWidth: 1.5)
-                                        .padding(-4)
+                                        .frame(width: 28, height: 28)
                                 }
                             }
-                            .frame(width: 24, height: 24)
+                            .frame(width: 30, height: 30)
                             .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
@@ -495,8 +501,8 @@ private struct AccentRow: View {
                     .accessibilityAddTraits(preferences.accent == accent ? [.isSelected] : [])
                     }
                 }
-                .padding(.leading, 8)
-                .padding(.vertical, 2)
+                .padding(.leading, 6)
+                .padding(.vertical, 4)
             }
             .scrollIndicators(.hidden)
         } label: {

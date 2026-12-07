@@ -32,10 +32,20 @@ struct TranslateScreen: View {
     @State private var showingSituation = false
     @State private var copied = false
     @State private var speaking: Speaking?
-
-    @FocusState private var sourceFocused: Bool
+    @State private var isEditing = false
 
     private var strings: Strings { model.strings }
+
+    /// Dismisses the keyboard wherever the focus happens to be. The text view is
+    /// a `UITextView`, so `resignFirstResponder` is the reliable call; the
+    /// `FocusState` alone does not reach into it.
+    private func hideKeyboard() {
+        #if os(iOS)
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+        )
+        #endif
+    }
 
     private enum LanguageSide: String, Identifiable {
         case source, target
@@ -99,6 +109,13 @@ struct TranslateScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
+        .background {
+            // A background tap ends editing. `simultaneousGesture` keeps links,
+            // buttons and the text view itself working.
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture { hideKeyboard() }
+        }
         .background { canvas }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationTitle(strings.translate)
@@ -125,7 +142,7 @@ struct TranslateScreen: View {
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button(strings.done) { sourceFocused = false }
+                Button(strings.done) { hideKeyboard() }
             }
         }
         .onAppear(perform: applyDefaults)
@@ -236,7 +253,9 @@ struct TranslateScreen: View {
                 text: $sourceText,
                 font: .title2,
                 prompt: strings.sourcePlaceholder,
-                onFocusChange: { focused in sourceFocused = focused }
+                onFocusChange: { focused in
+                    withAnimation(.snappy(duration: 0.2)) { isEditing = focused }
+                }
             )
             .accessibilityLabel(strings.sourcePlaceholder)
 
@@ -256,11 +275,11 @@ struct TranslateScreen: View {
         .overlay {
             RoundedRectangle(cornerRadius: 22)
                 .strokeBorder(
-                    sourceFocused ? AnyShapeStyle(.tint.opacity(0.55)) : AnyShapeStyle(.separator.opacity(0.45)),
-                    lineWidth: sourceFocused ? 1.2 : 0.5
+                    isEditing ? AnyShapeStyle(.tint.opacity(0.55)) : AnyShapeStyle(.separator.opacity(0.45)),
+                    lineWidth: isEditing ? 1.2 : 0.5
                 )
         }
-        .animation(.snappy(duration: 0.25), value: sourceFocused)
+        .animation(.snappy(duration: 0.25), value: isEditing)
         .animation(.snappy(duration: 0.25), value: hasResult)
     }
 

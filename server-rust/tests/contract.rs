@@ -711,3 +711,15 @@ async fn history_bulk_delete_removes_selected_and_can_clear_all() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["removed"], 1);
 }
+
+#[tokio::test]
+async fn em_dash_the_model_added_is_replaced_with_a_hyphen() {
+    // A model that ignores the instruction is the normal case, so the server
+    // strips what it added. The rule is narrow: a dash the user wrote stays.
+    use contextual_translator_api::provider::sanitize_dashes_for_test as clean;
+
+    assert_eq!(clean("Hello \u{2014} world", "Привет, мир"), "Hello - world");
+    assert_eq!(clean("Hello \u{2013} world", "Привет, мир"), "Hello - world");
+    assert_eq!(clean("Hello \u{2014} world", "Привет \u{2014} мир"), "Hello \u{2014} world");
+    assert_eq!(clean("Hello - world", "Привет"), "Hello - world");
+}

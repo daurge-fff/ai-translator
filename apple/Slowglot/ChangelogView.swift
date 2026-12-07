@@ -1,12 +1,12 @@
 import SwiftUI
 import SlowglotKit
 
-/// Recent commits from the repository — the changelog without a second copy of
-/// the history to maintain.
+/// Recent commits from the repository, as cards.
 ///
-/// Each entry shows the subject, the date, and how many files and lines the
-/// commit touched. A list of bare subject lines says nothing about the size of a
-/// change; the stats make a refactor look different from a typo fix.
+/// A changelog is read, not scanned: each entry gets its subject at reading
+/// size, the body of the message when there is one, and a footer with the date,
+/// the size of the change and the hash. The list keeps the last good answer on
+/// disk, because old commits never change — only new ones arrive.
 struct ChangelogView: View {
     @Environment(\.dismiss) private var dismiss
     let strings: Strings
@@ -17,22 +17,21 @@ struct ChangelogView: View {
     @State private var failure: Failure?
 
     enum Failure {
-        /// GitHub allows 60 unauthenticated requests an hour from one address. A
-        /// shared network reaches that easily, and it is not an outage.
+        /// GitHub allows 60 unauthenticated requests an hour from one address.
         case rateLimited
         case unavailable
     }
 
-    /// The last list that loaded, so a rate-limited request still shows history
-    /// instead of an empty screen.
-    private static let cacheKey = "changelog.cache"
+    /// Commits are immutable, so the cache never has to be invalidated: it is
+    /// merged by hash and the newest entry wins.
+    private static let cacheKey = "changelog.cache.v2"
 
-    struct Commit: Decodable, Identifiable {
-        struct Author: Decodable {
+    struct Commit: Codable, Identifiable {
+        struct Author: Codable {
             let name: String?
             let date: String?
         }
-        struct Inner: Decodable {
+        struct Inner: Codable {
             let message: String
             let author: Author?
         }
@@ -43,7 +42,7 @@ struct ChangelogView: View {
         /// Present only when the commit was requested with stats.
         var stats: Stats?
 
-        struct Stats: Decodable {
+        struct Stats: Codable {
             let total: Int
             let additions: Int
             let deletions: Int
@@ -52,17 +51,19 @@ struct ChangelogView: View {
         var id: String { sha }
         var shortSHA: String { String(sha.prefix(7)) }
 
-        /// The subject line, which is what a changelog entry is.
         var title: String {
             commit.message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
         }
 
-        /// Everything after the subject, collapsed to one paragraph.
+        /// The message body, its leading dash-bullets flattened to sentences so
+        /// the card does not become a nested list.
         var details: String? {
             let rest = commit.message
                 .split(separator: "\n", maxSplits: 1)
                 .dropFirst()
-                .joined()
+                .joined(separator: " ")
+                .replacingOccurrences(of: " - ", with: ". ")
+                .replacingOccurrences(of: "  ", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return rest.isEmpty ? nil : rest
         }
@@ -83,12 +84,7 @@ struct ChangelogView: View {
             } else if commits.isEmpty {
                 emptyState
             } else {
-                List(commits) { commit in
-                    Link(destination: URL(string: commit.htmlURL) ?? URL(string: "https://github.com")!) {
-                        row(commit)
-                    }
-                }
-                .slowglotListChrome()
+                list
             }
         }
         .navigationTitle(strings.changelog)
@@ -101,6 +97,106 @@ struct ChangelogView: View {
             }
         }
         .task { await load() }
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                if failure == .rateLimited {
+                    inlineNotice
+                }
+
+                ForEach(commits) { commit in
+                    card(commit)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
+        }
+        .background(.background)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// A card, not a list row: a subject, a body when there is one, and a footer
+    /// with the facts. The metadata is the small print, not a row of badges.
+    private func card(_ commit: Commit) -> some View {
+        Link(destination: URL(string: commit.htmlURL) ?? URL(string: "https://github.com")!) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(commit.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let details = commit.details {
+                    Text(details)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                footer(commit)
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(.fill.quaternary, in: .rect(cornerRadius: 16))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func footer(_ commit: Commit) -> some View {
+        HStack(spacing: 10) {
+            if let date = commit.date {
+                Text(date, format: .dateTime.day().month(.abbreviated).year())
+                    .foregroundStyle(.secondary)
+            }
+
+            if let stats = commit.stats {
+                Text("\(stats.total) \(stats.total == 1 ? "file" : "files")")
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 4) {
+                    Text("+\(stats.additions)")
+                        .foregroundStyle(.green)
+                    Text("−\(stats.deletions)")
+                        .foregroundStyle(.red)
+                }
+                .monospacedDigit()
+            }
+
+            Spacer(minLength: 0)
+
+            Text(commit.shortSHA)
+                .monospaced()
+                .foregroundStyle(.tertiary)
+        }
+        .font(.caption)
+    }
+
+    private var inlineNotice: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "hourglass")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Showing saved entries")
+                    .font(.footnote.weight(.medium))
+                Text("GitHub limits anonymous requests per hour. New commits appear here when the limit resets.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.fill.quaternary, in: .rect(cornerRadius: 14))
     }
 
     private var emptyState: some View {
@@ -118,56 +214,6 @@ struct ChangelogView: View {
         }
     }
 
-    private func row(_ commit: Commit) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(commit.title)
-                .font(.body.weight(.medium))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let details = commit.details {
-                Text(details)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-            }
-
-            HStack(spacing: 10) {
-                if let date = commit.date {
-                    Label {
-                        Text(date, format: .dateTime.day().month().year())
-                    } icon: {
-                        Image(systemName: "calendar")
-                    }
-                }
-
-                if let stats = commit.stats {
-                    Label {
-                        Text("\(stats.total) files")
-                    } icon: {
-                        Image(systemName: "doc.on.doc")
-                    }
-
-                    Text("+\(stats.additions)")
-                        .foregroundStyle(.green)
-                    Text("−\(stats.deletions)")
-                        .foregroundStyle(.red)
-                }
-
-                Spacer(minLength: 4)
-
-                Text(commit.shortSHA)
-                    .monospaced()
-            }
-            .font(.caption)
-            .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 4)
-        .contentShape(.rect)
-    }
-
     // MARK: Loading
 
     private func load() async {
@@ -175,9 +221,10 @@ struct ChangelogView: View {
         failure = nil
         defer { isLoading = false }
 
-        // Show the last good list while the request is in flight, so reopening
-        // the screen is instant instead of a spinner.
-        if commits.isEmpty { commits = loadCache() }
+        // Show what is known before the network answers: old commits are final,
+        // so there is never a reason to hide them behind a spinner.
+        let cached = loadCache()
+        if commits.isEmpty, !cached.isEmpty { commits = cached }
 
         var components = URLComponents(string: "https://api.github.com/repos/daurge-fff/ai-translator/commits")!
         components.queryItems = [
@@ -192,8 +239,6 @@ struct ChangelogView: View {
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else {
-                // 403 from GitHub means the hourly anonymous quota, not an
-                // outage; the wording matters because the fix is to wait.
                 failure = (status == 403 || status == 429) ? .rateLimited : .unavailable
                 return
             }
@@ -202,17 +247,28 @@ struct ChangelogView: View {
                 failure = .unavailable
                 return
             }
-            commits = fresh
-            saveCache(data)
+
+            // Merge: keep cached rows the response did not include, and keep the
+            // stats already fetched for hashes that were seen before.
+            let known = Dictionary(uniqueKeysWithValues: cached.map { ($0.sha, $0) })
+            commits = fresh.map { commit in
+                var merged = commit
+                if merged.stats == nil { merged.stats = known[commit.sha]?.stats }
+                return merged
+            } + cached.filter { old in !fresh.contains { $0.sha == old.sha } }
+
+            saveCache()
             await loadStats()
         } catch {
             failure = .unavailable
         }
     }
 
-    /// One extra request per commit, so they load after the list is on screen.
+    /// One extra request per commit. Old ones are already cached, so after the
+    /// first run this costs nothing.
     private func loadStats() async {
-        for index in commits.indices.prefix(10) {
+        let missing = commits.indices.filter { commits[$0].stats == nil }.prefix(10)
+        for index in missing {
             let sha = commits[index].sha
             guard let url = URL(string: "https://api.github.com/repos/daurge-fff/ai-translator/commits/\(sha)") else { continue }
             var request = URLRequest(url: url)
@@ -227,13 +283,15 @@ struct ChangelogView: View {
                 commits[position].stats = detail.stats
             }
         }
+        saveCache()
     }
 
     private struct CommitDetail: Decodable {
         let stats: Commit.Stats?
     }
 
-    private func saveCache(_ data: Data) {
+    private func saveCache() {
+        guard let data = try? JSONEncoder().encode(commits) else { return }
         UserDefaults.standard.set(data, forKey: Self.cacheKey)
     }
 

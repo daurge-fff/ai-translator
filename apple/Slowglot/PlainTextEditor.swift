@@ -43,14 +43,17 @@ struct PlainTextEditor: View {
                 },
                 onFocusChange: onFocusChange
             )
+            // The measured height, floored by one line. Every edit reports a new
+            // measurement, so the panel resizes while typing.
             .frame(height: max(height, minHeight))
+            .animation(nil, value: height)
         }
         .accessibilityLabel(prompt)
     }
 
     private var minHeight: CGFloat {
         #if os(iOS)
-        resolvedFont.lineHeight * lineHeight * 1.15
+        resolvedFont.lineHeight * lineHeight
         #else
         // `NSFont` has no `lineHeight`; the layout manager's default is the
         // right measure and does not depend on private metrics.
@@ -121,6 +124,13 @@ private struct EditorRepresentable: UIViewRepresentable {
         view.font = font
         view.textColor = textColor
         measure(view)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? uiView.bounds.width
+        guard width > 0 else { return nil }
+        let fitting = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: fitting.height)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
