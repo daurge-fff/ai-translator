@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::auth::{require_admin, User};
 use crate::error::{ApiError, ApiResult};
 use crate::provider::{predict_next_words, translate, TranslateRequest};
-use crate::store::{now_iso, Ban, Warning};
+use crate::store::{now_iso, Ban, HistoryEntry, Warning};
 use crate::AppState;
 
 // ── Health ──────────────────────────────────────────────────────────────────
@@ -128,6 +128,93 @@ pub async fn ban_status(
             "expiresAt": ban.expires_at,
         })),
     }
+}
+
+
+// ── History ─────────────────────────────────────────────────────────────────
+
+/// Sync payload. The client sends the whole row so a translation made offline
+/// can be stored later without a second round trip to fetch it again.
+#[derive(Debug, Deserialize)]
+pub struct HistoryWrite {
+    pub id: String,
+    #[serde(rename = "sourceText")]
+    pub source_text: String,
+    #[serde(rename = "translatedText")]
+    pub translated_text: String,
+    #[serde(rename = "sourceLang")]
+    pub source_lang: String,
+    #[serde(rename = "targetLang")]
+    pub target_lang: String,
+    #[serde(rename = "userContext", default)]
+    pub user_context: String,
+    #[serde(rename = "createdAt", default)]
+    pub created_at: Option<String>,
+}
+
+pub async fn history_list(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+) -> Json<Value> {
+    let entries = state.store.ensure_history_loaded(&user.email).await;
+    Json(json!({ "entries": entries }))
+}
+
+pub async fn history_put(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+    Json(payload): Json<HistoryWrite>,
+) -> ApiResult<Json<Value>> {
+    if payload.id.trim().is_empty() {
+        return Err(ApiError::bad_request("id is required"));
+    }
+    if payload.source_text.trim().is_empty() || payload.translated_text.trim().is_empty() {
+        return Err(ApiError::bad_request("sourceText and translatedText are required"));
+    }
+
+    let entry = HistoryEntry {
+        id: payload.id,
+        source_text: payload.source_text,
+        translated_text: payload.translated_text,
+        source_lang: payload.source_lang,
+        target_lang: payload.target_lang,
+        user_context: payload.user_context,
+        created_at: payload.created_at.unwrap_or_else(now_iso),
+    };
+    state.store.put_history(&user.email, entry.clone()).await;
+    Ok(Json(json!({ "success": true, "entry": entry })))
+}
+
+pub async fn history_delete(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let removed = state.store.delete_history(&user.email, &id).await;
+    Json(json!({ "success": true, "removed": removed }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HistoryBulkDelete {
+    #[serde(default)]
+    pub ids: Vec<String>,
+    /// `true` clears the account's whole history, which is what the "delete all"
+    /// confirmation promises.
+    #[serde(default)]
+    pub all: bool,
+}
+
+pub async fn history_delete_many(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+    Json(payload): Json<HistoryBulkDelete>,
+) -> Json<Value> {
+    let removed = if payload.all {
+        state.store.clear_history(&user.email).await
+    } else {
+        state.store.delete_history_many(&user.email, &payload.ids).await
+    };
+    Json(json!({ "success": true, "removed": removed }))
 }
 
 // ── Admin: incidents & access control ───────────────────────────────────────

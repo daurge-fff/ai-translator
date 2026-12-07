@@ -7,12 +7,10 @@ import SlowglotKit
 struct LanguagePicker: View {
     @Binding var selection: Language
     var includeAuto: Bool = false
+    let strings: Strings
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(Preferences.self) private var preferences
     @State private var query = ""
-
-    private var strings: Strings { preferences.strings }
 
     private var languages: [Language] {
         Language.all
@@ -54,7 +52,7 @@ struct LanguagePicker: View {
             }
             .buttonStyle(.plain)
         }
-        .listStyle(.plain)
+        .slowglotListChrome()
         .navigationTitle(strings.chooseLanguage)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -77,14 +75,19 @@ struct LanguagePicker: View {
 /// it a half sheet on iPhone that can be pulled to full height.
 struct SituationPickerSheet: View {
     @Binding var selection: String
+    let strings: Strings
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    @Environment(Preferences.self) private var preferences
     @Query(sort: \ContextTemplate.createdAt, order: .reverse) private var templates: [ContextTemplate]
     @State private var draft = ""
 
-    private var strings: Strings { preferences.strings }
+    private var ordered: [ContextTemplate] {
+        templates.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return lhs.createdAt > rhs.createdAt
+        }
+    }
 
     var body: some View {
         List {
@@ -93,15 +96,15 @@ struct SituationPickerSheet: View {
                     EmptyView()
                 }
                 .labelsHidden()
-                .lineLimit(2...8)
-                    .onAppear { draft = selection }
+                .lineLimit(3...10)
+                .onAppear { draft = selection }
             } header: {
                 Text(strings.situation)
             }
 
-            if !templates.isEmpty {
+            if !ordered.isEmpty {
                 Section(strings.myContexts) {
-                    ForEach(templates) { template in
+                    ForEach(ordered) { template in
                         Button {
                             draft = template.situation
                         } label: {
@@ -113,12 +116,14 @@ struct SituationPickerSheet: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                             }
+                            .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
         }
+        .slowglotListChrome()
         .navigationTitle(strings.situation)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

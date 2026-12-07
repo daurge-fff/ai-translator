@@ -589,3 +589,111 @@ async fn state_is_shared_across_clones() {
     let (_, control) = get(other, "/api/admin/access-control").await;
     assert!(control["bannedUsers"]["shared@example.com"].is_object());
 }
+
+// ── History ─────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn api_health_answers_on_the_versioned_path() {
+    // The client probes `/api/health`; a 404 there reads as "server down" even
+    // when every real endpoint works.
+    let (status, body) = get(app().await, "/api/health").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ok");
+}
+
+#[tokio::test]
+async fn history_round_trips_through_put_list_delete() {
+    let router = app().await;
+
+    let entry = json!({
+        "id": "11111111-1111-1111-1111-111111111111",
+        "sourceText": "Привет",
+        "translatedText": "Hello",
+        "sourceLang": "ru",
+        "targetLang": "en-US",
+        "userContext": "casual",
+        "createdAt": "2026-12-08T10:00:00.000Z"
+    });
+
+    let (status, body) = send(router.clone(), "POST", "/api/history", entry.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["success"], true);
+    assert_eq!(body["entry"]["translatedText"], "Hello");
+
+    let (status, body) = get(router.clone(), "/api/history").await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = body["entries"].as_array().expect("entries array");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["id"], "11111111-1111-1111-1111-111111111111");
+    assert_eq!(entries[0]["sourceLang"], "ru");
+
+    // Writing the same id again replaces rather than duplicates: a retried save
+    // must not fill the history with copies.
+    let (status, _) = send(router.clone(), "POST", "/api/history", entry).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get(router.clone(), "/api/history").await;
+    assert_eq!(body["entries"].as_array().unwrap().len(), 1);
+
+    let (status, body) = send(
+        router.clone(),
+        "DELETE",
+        "/api/history/11111111-1111-1111-1111-111111111111",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["removed"], true);
+
+    let (_, body) = get(router, "/api/history").await;
+    assert!(body["entries"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn history_rejects_a_row_without_text() {
+    let router = app().await;
+    let (status, body) = send(
+        router,
+        "POST",
+        "/api/history",
+        json!({"id": "x", "sourceText": "", "translatedText": "y",
+               "sourceLang": "ru", "targetLang": "en-US"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].is_string());
+}
+
+#[tokio::test]
+async fn history_bulk_delete_removes_selected_and_can_clear_all() {
+    let router = app().await;
+    for id in ["a", "b", "c"] {
+        let (status, _) = send(
+            router.clone(),
+            "POST",
+            "/api/history",
+            json!({"id": id, "sourceText": "s", "translatedText": "t",
+                   "sourceLang": "ru", "targetLang": "en-US"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (status, body) = send(
+        router.clone(),
+        "DELETE",
+        "/api/history",
+        json!({"ids": ["a", "c"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["removed"], 2);
+
+    let (_, body) = get(router.clone(), "/api/history").await;
+    let left = body["entries"].as_array().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["id"], "b");
+
+    let (status, body) = send(router, "DELETE", "/api/history", json!({"all": true})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["removed"], 1);
+}

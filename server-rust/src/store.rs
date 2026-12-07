@@ -11,6 +11,9 @@ use crate::config::Config;
 
 const MAX_NOTIFICATIONS: usize = 200;
 const MAX_INCIDENTS: usize = 100;
+/// Ten thousand translations per account is years of normal use and keeps the
+/// in-memory copy small; older rows stay in MongoDB.
+const MAX_HISTORY: usize = 10_000;
 
 /// A ban entry. `type` is one of `user`, `device`, `ip`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +71,27 @@ pub struct Notification {
     pub sent_by: String,
 }
 
+/// One translation the user asked for. Kept so history follows an account to a
+/// new device, which is what people expect from a translator they sign into.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HistoryEntry {
+    /// Client-generated UUID. Collisions across devices are impossible, and the
+    /// client can show an entry before the server acknowledges it.
+    pub id: String,
+    #[serde(rename = "sourceText")]
+    pub source_text: String,
+    #[serde(rename = "translatedText")]
+    pub translated_text: String,
+    #[serde(rename = "sourceLang")]
+    pub source_lang: String,
+    #[serde(rename = "targetLang")]
+    pub target_lang: String,
+    #[serde(rename = "userContext", default)]
+    pub user_context: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Incident {
     pub id: String,
@@ -83,6 +107,8 @@ pub struct Incident {
 
 #[derive(Default)]
 struct Inner {
+    /// Per-account history, newest first, capped so memory stays bounded.
+    history: HashMap<String, Vec<HistoryEntry>>,
     bans: HashMap<String, Ban>,
     warnings: HashMap<String, Warning>,
     notifications: Vec<Notification>,
@@ -465,6 +491,180 @@ impl Store {
         }
     }
 
+    // ── History ─────────────────────────────────────────────────────────────
+
+    /// Newest first. Scoped to the account email, which is the identity the
+    /// Google token proves.
+    pub async fn history_for(&self, email: &str) -> Vec<HistoryEntry> {
+        let inner = self.inner.read().await;
+        inner.history.get(email).cloned().unwrap_or_default()
+    }
+
+    /// Inserts or replaces an entry with the same id, so a client that retries a
+    /// failed save does not create a duplicate row.
+    pub async fn put_history(&self, email: &str, entry: HistoryEntry) {
+        {
+            let mut inner = self.inner.write().await;
+            let list = inner.history.entry(email.to_string()).or_default();
+            if let Some(existing) = list.iter_mut().find(|e| e.id == entry.id) {
+                *existing = entry.clone();
+            } else {
+                list.insert(0, entry.clone());
+                if list.len() > MAX_HISTORY {
+                    list.truncate(MAX_HISTORY);
+                }
+            }
+        }
+        if let Some(mongo) = &self.mongo {
+            let document = doc! {
+                "_key": format!("{}:{}", email.to_lowercase(), entry.id),
+                "email": email.to_lowercase(),
+                "id": &entry.id,
+                "sourceText": &entry.source_text,
+                "translatedText": &entry.translated_text,
+                "sourceLang": &entry.source_lang,
+                "targetLang": &entry.target_lang,
+                "userContext": &entry.user_context,
+                "createdAt": &entry.created_at,
+            };
+            if let Err(err) = mongo
+                .db
+                .collection::<Document>("history")
+                .replace_one(
+                    doc! { "_key": format!("{}:{}", email.to_lowercase(), entry.id) },
+                    document,
+                )
+                .upsert(true)
+                .await
+            {
+                tracing::error!("store: put_history persist failed: {err}");
+            }
+        }
+    }
+
+    /// Removes one entry. Returns whether anything was there, so the client can
+    /// tell a real delete from a typo.
+    pub async fn delete_history(&self, email: &str, id: &str) -> bool {
+        let removed = {
+            let mut inner = self.inner.write().await;
+            match inner.history.get_mut(email) {
+                Some(list) => {
+                    let before = list.len();
+                    list.retain(|e| e.id != id);
+                    list.len() != before
+                }
+                None => false,
+            }
+        };
+        if let Some(mongo) = &self.mongo {
+            let _ = mongo
+                .db
+                .collection::<Document>("history")
+                .delete_one(doc! { "_key": format!("{}:{}", email.to_lowercase(), id) })
+                .await;
+        }
+        removed
+    }
+
+    /// A few at a time: the selection in the history list can be long, and one
+    /// query per id would be worse than one delete with a list.
+    pub async fn delete_history_many(&self, email: &str, ids: &[String]) -> u64 {
+        if ids.is_empty() {
+            return 0;
+        }
+        let removed = {
+            let mut inner = self.inner.write().await;
+            match inner.history.get_mut(email) {
+                Some(list) => {
+                    let before = list.len();
+                    list.retain(|e| !ids.iter().any(|id| id == &e.id));
+                    (before - list.len()) as u64
+                }
+                None => 0,
+            }
+        };
+        if let Some(mongo) = &self.mongo {
+            let keys: Vec<String> = ids
+                .iter()
+                .map(|id| format!("{}:{}", email.to_lowercase(), id))
+                .collect();
+            let _ = mongo
+                .db
+                .collection::<Document>("history")
+                .delete_many(doc! { "_key": { "$in": keys } })
+                .await;
+        }
+        removed
+    }
+
+    /// Loads one account's history from MongoDB on first use, newest first.
+    /// Returns the rows that are now in memory.
+    pub async fn ensure_history_loaded(&self, email: &str) -> Vec<HistoryEntry> {
+        let key = email.to_string();
+        {
+            let inner = self.inner.read().await;
+            if let Some(list) = inner.history.get(&key) {
+                return list.clone();
+            }
+        }
+
+        let Some(mongo) = &self.mongo else {
+            let mut inner = self.inner.write().await;
+            inner.history.insert(key, Vec::new());
+            return Vec::new();
+        };
+
+        let docs: Vec<Document> = match mongo
+            .db
+            .collection::<Document>("history")
+            .find(doc! { "email": email.to_lowercase() })
+            .sort(doc! { "createdAt": -1 })
+            .limit(MAX_HISTORY as i64)
+            .await
+        {
+            Ok(cursor) => cursor.try_collect().await.unwrap_or_default(),
+            Err(err) => {
+                tracing::warn!("store: history load failed: {err}");
+                Vec::new()
+            }
+        };
+
+        let entries: Vec<HistoryEntry> = docs
+            .into_iter()
+            .filter_map(|document| match mongodb::bson::from_document::<HistoryEntry>(document) {
+                Ok(value) => Some(value),
+                Err(err) => {
+                    tracing::warn!("store: skipping unreadable history row: {err}");
+                    None
+                }
+            })
+            .collect();
+
+        let mut inner = self.inner.write().await;
+        inner.history.insert(key, entries.clone());
+        entries
+    }
+
+    /// Everything for one account. Used by "delete all" and by account deletion.
+    pub async fn clear_history(&self, email: &str) -> u64 {
+        let removed = {
+            let mut inner = self.inner.write().await;
+            inner
+                .history
+                .remove(email)
+                .map(|list| list.len() as u64)
+                .unwrap_or(0)
+        };
+        if let Some(mongo) = &self.mongo {
+            let _ = mongo
+                .db
+                .collection::<Document>("history")
+                .delete_many(doc! { "email": email.to_lowercase() })
+                .await;
+        }
+        removed
+    }
+
     // ── Incidents ───────────────────────────────────────────────────────────
 
     pub async fn incidents(&self) -> Vec<Incident> {
@@ -585,6 +785,8 @@ impl Store {
             })
             .collect();
 
+        // History is read per account on demand: loading every user's rows at
+        // startup would grow with the user base, and no request needs them all.
         let mut inner = self.inner.write().await;
         for ban in bans {
             inner.bans.insert(ban_key(&ban.kind, &ban.value), ban);

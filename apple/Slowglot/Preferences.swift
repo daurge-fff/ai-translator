@@ -1,11 +1,13 @@
 import SwiftUI
 import Observation
 
-/// Appearance, accent and interface language — the three settings the Profile
-/// screen owns and every screen reads.
+/// Appearance and accent — the settings the Profile screen owns and every
+/// screen reads.
 ///
-/// Stored in `UserDefaults` through `@AppStorage`-like manual binding so the
-/// values survive a launch without a separate persistence layer.
+/// The interface language is deliberately **not** here. It lives in
+/// `Settings → Slowglot → Language`, which iOS owns, and the app follows it.
+/// A second switcher inside the app would fight the system one and is the sort
+/// of thing that makes an app feel like a guest on the platform.
 @MainActor
 @Observable
 final class Preferences {
@@ -38,8 +40,8 @@ final class Preferences {
         }
     }
 
-    /// The accent is a real `Color` chosen with `ColorPicker`; these presets are
-    /// only shortcuts so the common choices are one tap away.
+    /// Shortcuts for the common choices. The picker below them opens the full
+    /// system colour panel, and that is the real control.
     enum Accent: String, CaseIterable, Identifiable {
         case blue, indigo, purple, pink, red, orange, yellow, green, teal
 
@@ -74,30 +76,10 @@ final class Preferences {
         }
     }
 
-    enum InterfaceLanguage: String, CaseIterable, Identifiable {
-        case english, russian
-        var id: String { rawValue }
-
-        func title(_ strings: Strings, in language: InterfaceLanguage) -> String {
-            switch self {
-            case .english: "English"
-            case .russian: "Русский"
-            }
-        }
-
-        var locale: Locale {
-            switch self {
-            case .english: Locale(identifier: "en")
-            case .russian: Locale(identifier: "ru")
-            }
-        }
-    }
-
     private enum Key {
         static let appearance = "pref.appearance"
         static let accent = "pref.accent"
         static let customAccent = "pref.accent.custom"
-        static let interfaceLanguage = "pref.interface.language"
         static let autoTranslate = "pref.translate.auto"
         static let haptics = "pref.haptics"
     }
@@ -111,7 +93,7 @@ final class Preferences {
     var accent: Accent? {
         didSet {
             // `UserDefaults` raises on a `nil` insert, so a cleared preset is a
-            // removal. Picking a custom colour is the only path that clears it.
+            // removal. A custom colour is the only path that clears it.
             if let accent {
                 write(accent.rawValue, forKey: Key.accent)
             } else {
@@ -122,10 +104,6 @@ final class Preferences {
 
     var customAccent: Color {
         didSet { write(customAccent.hexString, forKey: Key.customAccent) }
-    }
-
-    var interfaceLanguage: InterfaceLanguage {
-        didSet { write(interfaceLanguage.rawValue, forKey: Key.interfaceLanguage) }
     }
 
     /// Translate while typing (800 ms after the last keystroke) instead of on a
@@ -141,7 +119,7 @@ final class Preferences {
     private let defaults = UserDefaults.standard
 
     /// When false, changes stay in memory. Screenshot runs use it so forcing a
-    /// theme or a language does not overwrite what the person chose.
+    /// theme or an accent does not overwrite what the person chose.
     private var persists = true
 
     init() {
@@ -152,7 +130,6 @@ final class Preferences {
         self.appearance = appearance
         self.accent = accentRaw.flatMap(Accent.init(rawValue:))
         self.customAccent = custom ?? .blue
-        self.interfaceLanguage = InterfaceLanguage(rawValue: defaults.string(forKey: Key.interfaceLanguage) ?? "") ?? .english
         self.autoTranslate = defaults.object(forKey: Key.autoTranslate) as? Bool ?? true
         self.haptics = defaults.object(forKey: Key.haptics) as? Bool ?? true
     }
@@ -173,8 +150,6 @@ final class Preferences {
 
     /// The colour the whole app tints with.
     var tint: Color { accent?.color ?? customAccent }
-
-    var strings: Strings { interfaceLanguage == .russian ? .ru : .en }
 
     /// Picking a preset clears the custom colour; picking a custom colour clears
     /// the preset so the row shows what is actually in use.

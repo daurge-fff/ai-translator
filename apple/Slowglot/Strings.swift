@@ -1,10 +1,14 @@
 import Foundation
 
-/// Interface copy in the two languages the app ships. A plain struct rather than
-/// `.strings` files: the strings are short, they are read in one place, and the
-/// app has no other localized assets. `Strings.ru` is a mirror of `Strings.en`,
-/// so a missing key is a compile error instead of a silent fallback.
+/// Interface copy in the two languages the app ships.
+///
+/// The catalogue is keyed by language code and picked from the system: the app
+/// follows `Settings → Slowglot → Language`, not an in-app switcher. iOS then
+/// supplies the matching bundle, so the About, Terms and Privacy documents are
+/// each written out in full rather than machine-translated at runtime.
 struct Strings: Sendable {
+    let code: String
+
     // Tabs
     let translate: String
     let contexts: String
@@ -16,6 +20,7 @@ struct Strings: Sendable {
     let appearance: String
     let language: String
     let about: String
+    let legal: String
     let accountSectionFooter: String
     let appearanceSectionFooter: String
     let languageSectionFooter: String
@@ -39,6 +44,10 @@ struct Strings: Sendable {
 
     // Language
     let appLanguage: String
+    let appLanguageValue: String
+    let followSystem: String
+    let openSettings: String
+    let legalFooter: String
     let english: String
     let russian: String
 
@@ -55,9 +64,11 @@ struct Strings: Sendable {
     let privacyPolicy: String
     let changelog: String
     let acknowledgements: String
+    let terms: String
     let server: String
     let connected: String
     let offline: String
+    let checkServer: String
 
     // Accent names
     let accentBlue: String
@@ -75,6 +86,11 @@ struct Strings: Sendable {
     let signInSubtitle: String
     let signInWithGoogle: String
     let signInFooter: String
+    let consentPrefix: String
+    let consentTerms: String
+    let consentAnd: String
+    let consentPrivacy: String
+    let consentSuffix: String
 
     // Translate
     let sourceTextLabel: String
@@ -97,6 +113,7 @@ struct Strings: Sendable {
     let translating: String
     let retry: String
     let savedToHistory: String
+    let languagePair: String
 
     // History
     let historyEmptyTitle: String
@@ -104,8 +121,12 @@ struct Strings: Sendable {
     let searchHistory: String
     let delete: String
     let deleteAll: String
+    let deleteSelected: String
+    let select: String
+    let doneSelecting: String
     let deleteAllTitle: String
     let deleteAllMessage: String
+    let deleteSelectedTitle: String
     let noResultsTitle: String
     let noResultsDescription: String
     let today: String
@@ -138,245 +159,22 @@ struct Strings: Sendable {
     let error: String
     let notNow: String
 
-    static let en = Strings(
-        translate: "Translate",
-        contexts: "Contexts",
-        history: "History",
-        profile: "Profile",
+    // Legal documents. Closures, not stored strings: the catalogue is a `let`,
+    // and the documents are long enough that copying them into each instance
+    // would double the memory for nothing.
+    var privacyDocument: String { Legal.privacy(code) }
+    var termsDocument: String { Legal.terms(code) }
 
-        account: "Account",
-        appearance: "Appearance",
-        language: "Language",
-        about: "About",
-        accountSectionFooter: "Your sign-in is kept on this device only.",
-        appearanceSectionFooter: "The accent colours every control in the app.",
-        languageSectionFooter: "Changes the interface language, not the translation languages.",
+    /// The catalogue for a language code, falling back to English for anything
+    /// the app does not ship.
+    static func language(for code: String?) -> Strings {
+        let normalised = (code ?? "en").lowercased()
+        if normalised.hasPrefix("ru") { return .ru }
+        return .en
+    }
 
-        signedInWithGoogle: "Signed in with Google",
-        signOut: "Sign out",
-        signOutTitle: "Sign out?",
-        signOutMessage: "Your saved translations stay on this device.",
-        admin: "Administrator",
-        adminTitle: "Admin",
-        cancel: "Cancel",
-
-        theme: "Theme",
-        system: "System",
-        light: "Light",
-        dark: "Dark",
-        accent: "Accent",
-        customColor: "Custom colour",
-
-        appLanguage: "App language",
-        english: "English",
-        russian: "Russian",
-
-        translation: "Translation",
-        autoTranslate: "Translate while typing",
-        autoTranslateFooter: "Translates 0.8 seconds after you stop typing.",
-        haptics: "Haptic feedback",
-        hapticsFooter: "A light tap when a translation completes.",
-
-        version: "Version",
-        build: "Build",
-        privacyPolicy: "Privacy Policy",
-        changelog: "Changelog",
-        acknowledgements: "Acknowledgements",
-        server: "Server",
-        connected: "Connected",
-        offline: "Unreachable",
-
-        accentBlue: "Blue",
-        accentIndigo: "Indigo",
-        accentPurple: "Purple",
-        accentPink: "Pink",
-        accentRed: "Red",
-        accentOrange: "Orange",
-        accentYellow: "Yellow",
-        accentGreen: "Green",
-        accentTeal: "Teal",
-
-        signInTitle: "Slowglot",
-        signInSubtitle: "A translator that understands the situation, not just the words.",
-        signInWithGoogle: "Sign in with Google",
-        signInFooter: "Translation needs an account. Everything you translate stays on this device.",
-
-        sourceTextLabel: "Text",
-        sourceLanguage: "From",
-        targetLanguage: "To",
-        resultLabel: "Translation",
-        sourcePlaceholder: "Text to translate",
-        translationPlaceholder: "The translation appears here",
-        situation: "Situation",
-        situationPlaceholder: "Who you are writing to and why",
-        translateAction: "Translate",
-        clearAction: "Clear",
-        pasteAction: "Paste",
-        copyAction: "Copy",
-        shareAction: "Share",
-        swapLanguages: "Swap languages",
-        detectLanguage: "Detect language",
-        chooseLanguage: "Choose a language",
-        searchLanguages: "Search languages",
-        translating: "Translating…",
-        retry: "Try again",
-        savedToHistory: "Saved to history",
-
-        historyEmptyTitle: "No translations yet",
-        historyEmptyDescription: "Everything you translate is saved here and stays on this device.",
-        searchHistory: "Search history",
-        delete: "Delete",
-        deleteAll: "Delete all",
-        deleteAllTitle: "Delete all history?",
-        deleteAllMessage: "Every saved translation on this device will be removed.",
-        noResultsTitle: "Nothing matches",
-        noResultsDescription: "Try a different word, or search by language.",
-        today: "Today",
-        yesterday: "Yesterday",
-
-        contextsEmptyTitle: "No situations yet",
-        contextsEmptyDescription: "A situation tells the translator who you are writing to, so the tone and terms fit.",
-        newContext: "New situation",
-        editContext: "Edit situation",
-        contextTitle: "Name",
-        contextTitlePlaceholder: "Writing to a colleague in Slack",
-        contextSituation: "Situation",
-        contextSituationPlaceholder: "Who you write to, the tone, which terms to prefer",
-        save: "Save",
-        use: "Use",
-        pin: "Pin",
-        unpin: "Unpin",
-        presets: "Suggested",
-        myContexts: "My situations",
-
-        bannedTitle: "Translation is paused",
-        bannedMessage: "Your account is suspended.",
-        dismiss: "Dismiss",
-
-        done: "Done",
-        close: "Close",
-        error: "Something went wrong",
-        notNow: "Not now"
-    )
-
-    static let ru = Strings(
-        translate: "Перевод",
-        contexts: "Контексты",
-        history: "История",
-        profile: "Профиль",
-
-        account: "Аккаунт",
-        appearance: "Оформление",
-        language: "Язык",
-        about: "О приложении",
-        accountSectionFooter: "Вход хранится только на этом устройстве.",
-        appearanceSectionFooter: "Акцентный цвет применяется ко всем элементам.",
-        languageSectionFooter: "Меняет язык интерфейса, а не языки перевода.",
-
-        signedInWithGoogle: "Вход через Google",
-        signOut: "Выйти",
-        signOutTitle: "Выйти из аккаунта?",
-        signOutMessage: "Сохранённые переводы останутся на этом устройстве.",
-        admin: "Администратор",
-        adminTitle: "Админка",
-        cancel: "Отмена",
-
-        theme: "Тема",
-        system: "Системная",
-        light: "Светлая",
-        dark: "Тёмная",
-        accent: "Акцент",
-        customColor: "Свой цвет",
-
-        appLanguage: "Язык приложения",
-        english: "English",
-        russian: "Русский",
-
-        translation: "Перевод",
-        autoTranslate: "Переводить при вводе",
-        autoTranslateFooter: "Перевод через 0,8 секунды после остановки ввода.",
-        haptics: "Тактильный отклик",
-        hapticsFooter: "Лёгкий отклик, когда перевод готов.",
-
-        version: "Версия",
-        build: "Сборка",
-        privacyPolicy: "Конфиденциальность",
-        changelog: "Что нового",
-        acknowledgements: "Благодарности",
-        server: "Сервер",
-        connected: "Доступен",
-        offline: "Недоступен",
-
-        accentBlue: "Синий",
-        accentIndigo: "Индиго",
-        accentPurple: "Фиолетовый",
-        accentPink: "Розовый",
-        accentRed: "Красный",
-        accentOrange: "Оранжевый",
-        accentYellow: "Жёлтый",
-        accentGreen: "Зелёный",
-        accentTeal: "Бирюзовый",
-
-        signInTitle: "Slowglot",
-        signInSubtitle: "Переводчик, который понимает ситуацию, а не только слова.",
-        signInWithGoogle: "Войти через Google",
-        signInFooter: "Для перевода нужен аккаунт. Всё, что вы переводите, остаётся на устройстве.",
-
-        sourceTextLabel: "Текст",
-        sourceLanguage: "Откуда",
-        targetLanguage: "Куда",
-        resultLabel: "Перевод",
-        sourcePlaceholder: "Текст для перевода",
-        translationPlaceholder: "Здесь появится перевод",
-        situation: "Ситуация",
-        situationPlaceholder: "Кому вы пишете и зачем",
-        translateAction: "Перевести",
-        clearAction: "Очистить",
-        pasteAction: "Вставить",
-        copyAction: "Копировать",
-        shareAction: "Поделиться",
-        swapLanguages: "Поменять языки",
-        detectLanguage: "Определить язык",
-        chooseLanguage: "Выберите язык",
-        searchLanguages: "Поиск языков",
-        translating: "Перевожу…",
-        retry: "Повторить",
-        savedToHistory: "Сохранено в историю",
-
-        historyEmptyTitle: "Переводов пока нет",
-        historyEmptyDescription: "Всё, что вы переведёте, сохранится здесь и останется на устройстве.",
-        searchHistory: "Поиск по истории",
-        delete: "Удалить",
-        deleteAll: "Удалить всё",
-        deleteAllTitle: "Удалить всю историю?",
-        deleteAllMessage: "Все сохранённые переводы на этом устройстве будут удалены.",
-        noResultsTitle: "Ничего не найдено",
-        noResultsDescription: "Попробуйте другое слово или поиск по языку.",
-        today: "Сегодня",
-        yesterday: "Вчера",
-
-        contextsEmptyTitle: "Ситуаций пока нет",
-        contextsEmptyDescription: "Ситуация объясняет переводчику, кому вы пишете, чтобы тон и термины подходили.",
-        newContext: "Новая ситуация",
-        editContext: "Изменить ситуацию",
-        contextTitle: "Название",
-        contextTitlePlaceholder: "Пишу коллеге в Slack",
-        contextSituation: "Ситуация",
-        contextSituationPlaceholder: "Кому пишете, какой тон, какие термины предпочесть",
-        save: "Сохранить",
-        use: "Использовать",
-        pin: "Закрепить",
-        unpin: "Открепить",
-        presets: "Готовые",
-        myContexts: "Мои ситуации",
-
-        bannedTitle: "Перевод приостановлен",
-        bannedMessage: "Ваш аккаунт заблокирован.",
-        dismiss: "Понятно",
-
-        done: "Готово",
-        close: "Закрыть",
-        error: "Что-то пошло не так",
-        notNow: "Не сейчас"
-    )
+    /// The catalogue for the language the system is currently showing the app in.
+    static func current(_ locale: Locale = .current) -> Strings {
+        language(for: locale.language.languageCode?.identifier)
+    }
 }

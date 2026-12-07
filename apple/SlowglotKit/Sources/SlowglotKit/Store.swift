@@ -9,6 +9,8 @@ public final class TranslationRecord {
     /// The translation as the server returned it.
     public var translatedText: String = ""
     public var sourceText: String = ""
+    /// Stable identity shared with the server, so both sides name the same row.
+    public var id: UUID = UUID()
     /// `Auto`, `ru`, `en-US`, …
     public var sourceLangCode: String = ""
     public var targetLangCode: String = ""
@@ -18,16 +20,22 @@ public final class TranslationRecord {
     /// Groups translations requested in one debounced burst, so the history
     /// shows one entry per finished thought instead of one per keystroke.
     public var groupID: UUID = UUID()
+    /// Whether the server has this row. A translation made offline is saved
+    /// locally first and synced later.
+    public var isSynced: Bool = false
 
     public init(
+        id: UUID = UUID(),
         translatedText: String,
         sourceText: String,
         sourceLangCode: String,
         targetLangCode: String,
         userContext: String = "",
         createdAt: Date = Date(),
-        groupID: UUID = UUID()
+        groupID: UUID = UUID(),
+        isSynced: Bool = false
     ) {
+        self.id = id
         self.translatedText = translatedText
         self.sourceText = sourceText
         self.sourceLangCode = sourceLangCode
@@ -35,6 +43,22 @@ public final class TranslationRecord {
         self.userContext = userContext
         self.createdAt = createdAt
         self.groupID = groupID
+        self.isSynced = isSynced
+    }
+
+    /// Rebuilds a row the server already has, so a second device shows the same
+    /// entry instead of a copy of it.
+    public static func from(_ entry: HistoryEntry) -> TranslationRecord {
+        TranslationRecord(
+            id: UUID(uuidString: entry.id) ?? UUID(),
+            translatedText: entry.translatedText,
+            sourceText: entry.sourceText,
+            sourceLangCode: entry.sourceLang,
+            targetLangCode: entry.targetLang,
+            userContext: entry.userContext,
+            createdAt: ISODate.parse(entry.createdAt) ?? Date(),
+            isSynced: true
+        )
     }
 
     /// Resolved languages, falling back to whatever was stored when the code is
@@ -45,6 +69,20 @@ public final class TranslationRecord {
 
     public var targetLanguage: Language {
         Language.named(targetLangCode) ?? Language(code: targetLangCode, name: targetLangCode, nativeName: "", flag: "")
+    }
+
+    /// The row as the server stores it. `id` is the persistent identity, so a
+    /// delete on the server and a delete on the device name the same row.
+    public var wireEntry: HistoryEntry {
+        HistoryEntry(
+            id: id.uuidString,
+            sourceText: sourceText,
+            translatedText: translatedText,
+            sourceLang: sourceLangCode,
+            targetLang: targetLangCode,
+            userContext: userContext,
+            createdAt: ISODate.fractional.format(createdAt)
+        )
     }
 
     /// What the search field matches against.

@@ -164,6 +164,29 @@ public actor APIClient {
         _ = try await send("POST", "/api/notifications/\(id)/read")
     }
 
+    // MARK: History
+
+    public func history() async throws -> [HistoryEntry] {
+        let envelope: HistoryEnvelope = try await request("GET", "/api/history")
+        return envelope.entries
+    }
+
+    public func saveHistory(_ entry: HistoryEntry) async throws {
+        _ = try await send("POST", "/api/history", body: entry)
+    }
+
+    public func deleteHistory(id: String) async throws {
+        _ = try await send("DELETE", "/api/history/\(id)")
+    }
+
+    public func deleteHistory(ids: [String]) async throws {
+        _ = try await send("DELETE", "/api/history", body: HistoryBulkDelete(ids: ids))
+    }
+
+    public func clearHistory() async throws {
+        _ = try await send("DELETE", "/api/history", body: HistoryBulkDelete(all: true))
+    }
+
     // MARK: Admin
 
     public func incidents() async throws -> [Incident] {
@@ -203,10 +226,19 @@ public actor APIClient {
     // MARK: Health
 
     /// Nil when the host is unreachable; otherwise the reported status string.
+    ///
+    /// `/health` is the path the service has always served; `/api/health` is the
+    /// versioned alias added later. Both are tried, because a server that has
+    /// only one of them is reachable either way — a 404 on a probe path is not
+    /// an outage.
     public func health() async -> String? {
         struct Health: Decodable { let status: String }
-        let answer: Health? = try? await request("GET", "/api/health", retryingAfterRefresh: false)
-        return answer?.status
+        for path in ["/health", "/api/health"] {
+            if let answer: Health = try? await request("GET", path, retryingAfterRefresh: false) {
+                return answer.status
+            }
+        }
+        return nil
     }
 }
 

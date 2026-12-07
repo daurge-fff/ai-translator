@@ -13,15 +13,10 @@ struct ProfileScreen: View {
     @Environment(Preferences.self) private var preferences
 
     @State private var showingSignOut = false
-    @State private var showingPrivacy = false
+    @State private var document: LegalDocument?
     @State private var showingChangelog = false
-    @State private var showingAcknowledgements = false
 
-    /// Custom colour picked from the picker, mirrored into a `Binding` so the
-    /// screen does not need a second observable.
-    @State private var customColor: Color = .blue
-
-    private var strings: Strings { preferences.strings }
+    private var strings: Strings { model.strings }
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
@@ -35,15 +30,17 @@ struct ProfileScreen: View {
         List {
             accountSection
             if case .signedIn(let profile) = model.auth.state, profile.isAdmin {
-                adminSection(profile: profile)
+                adminSection
             }
             appearanceSection
             languageSection
             translationSection
             aboutSection
+            legalSection
             signOutSection
         }
         .slowglotListChrome()
+        .labelStyle(SettingsLabelStyle())
         .navigationTitle(strings.profile)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
@@ -51,7 +48,7 @@ struct ProfileScreen: View {
         .toolbar {
             #if os(iOS)
             ToolbarItem(placement: .topBarTrailing) {
-                AppearanceMenu()
+                AppearanceMenu(strings: strings)
             }
             #endif
         }
@@ -64,16 +61,25 @@ struct ProfileScreen: View {
         } message: {
             Text(strings.signOutMessage)
         }
-        .sheet(isPresented: $showingPrivacy) {
-            NavigationStack { PrivacyPolicyView() }
+        .sheet(item: $document) { doc in
+            NavigationStack {
+                LegalDocumentView(document: doc, strings: strings)
+            }
         }
-        .sheet(isPresented: $showingChangelog) {
-            NavigationStack { ChangelogView() }
+        .navigationDestination(isPresented: $showingChangelog) {
+            ChangelogView(strings: strings)
         }
-        .sheet(isPresented: $showingAcknowledgements) {
-            NavigationStack { AcknowledgementsView() }
+        .task {
+            await model.checkServer()
+            #if DEBUG
+            if let raw = DemoFlags.document {
+                document = raw.lowercased() == "terms" ? .terms : .privacy
+            }
+            if DemoFlags.sheet == "changelog" {
+                showingChangelog = true
+            }
+            #endif
         }
-        .onAppear { customColor = preferences.tint }
     }
 
     // MARK: Account
@@ -82,10 +88,11 @@ struct ProfileScreen: View {
     private var accountSection: some View {
         Section {
             if case .signedIn(let profile) = model.auth.state {
-                AccountRow(profile: profile)
+                AccountRow(profile: profile, strings: strings)
                 LabeledContent(strings.signedInWithGoogle) {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(.tint)
+                        .padding(.leading, 8)
                 }
             } else {
                 Text("—")
@@ -98,10 +105,10 @@ struct ProfileScreen: View {
         }
     }
 
-    private func adminSection(profile: UserProfile) -> some View {
+    private var adminSection: some View {
         Section {
             NavigationLink {
-                AdminView()
+                AdminView(strings: strings)
             } label: {
                 Label {
                     HStack {
@@ -115,6 +122,7 @@ struct ProfileScreen: View {
                     SettingsIcon(symbol: "shield.lefthalf.filled", tint: .red)
                 }
             }
+            .foregroundStyle(.primary)
         }
     }
 
@@ -125,8 +133,6 @@ struct ProfileScreen: View {
         @Bindable var preferences = preferences
 
         Section {
-            // A menu Picker, not a segmented control: the system renders it as a
-            // trailing value with a chevron, exactly like Settings.
             Picker(selection: $preferences.appearance) {
                 ForEach(Preferences.Appearance.allCases) { option in
                     Label(option.title(strings), systemImage: option.symbol)
@@ -141,17 +147,7 @@ struct ProfileScreen: View {
             }
             .pickerStyle(.menu)
 
-            // Presets as a row of colour dots; the picker below opens the full
-            // system colour panel for anything else.
-            LabeledContent {
-                AccentSwatches(selection: $preferences.customAccent, preset: $preferences.accent)
-            } label: {
-                Label {
-                    Text(strings.accent)
-                } icon: {
-                    SettingsIcon(symbol: "paintpalette.fill", tint: .pink)
-                }
-            }
+            AccentRow(preferences: preferences, strings: strings)
 
             ColorPicker(selection: Binding(
                 get: { preferences.accent?.color ?? preferences.customAccent },
@@ -172,16 +168,13 @@ struct ProfileScreen: View {
 
     // MARK: Language
 
-    @ViewBuilder
+    /// The language is a system setting, not an in-app switch. The row states
+    /// where it is and what it is set to; tapping it opens Settings.
     private var languageSection: some View {
-        @Bindable var preferences = preferences
-
         Section {
-            Picker(selection: $preferences.interfaceLanguage) {
-                ForEach(Preferences.InterfaceLanguage.allCases) { language in
-                    Text(language.title(strings, in: preferences.interfaceLanguage))
-                        .tag(language)
-                }
+            LabeledContent {
+                Text(strings.appLanguageValue)
+                    .foregroundStyle(.secondary)
             } label: {
                 Label {
                     Text(strings.appLanguage)
@@ -189,7 +182,18 @@ struct ProfileScreen: View {
                     SettingsIcon(symbol: "globe", tint: .blue)
                 }
             }
-            .pickerStyle(.menu)
+
+            #if os(iOS)
+            Button {
+                openAppSettings()
+            } label: {
+                Label {
+                    Text(strings.openSettings)
+                } icon: {
+                    SettingsIcon(symbol: "gearshape.fill", tint: .gray)
+                }
+            }
+            #endif
         } header: {
             Text(strings.language)
         } footer: {
@@ -197,7 +201,7 @@ struct ProfileScreen: View {
         }
     }
 
-    // MARK: Translation behaviour
+    // MARK: Behaviour
 
     @ViewBuilder
     private var translationSection: some View {
@@ -235,6 +239,7 @@ struct ProfileScreen: View {
                 Text("\(version) (\(build))")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .padding(.leading, 8)
             } label: {
                 Label {
                     Text(strings.version)
@@ -243,43 +248,62 @@ struct ProfileScreen: View {
                 }
             }
 
-            Button { showingPrivacy = true } label: {
-                LabeledContent(strings.privacyPolicy) {
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+            serverRow
+
+            NavigationLink {
+                ChangelogView(strings: strings)
+            } label: {
+                Label {
+                    Text(strings.changelog)
+                } icon: {
+                    SettingsIcon(symbol: "clock.arrow.circlepath", tint: .brown)
                 }
             }
-            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
 
-            Button { showingChangelog = true } label: {
-                LabeledContent(strings.changelog) {
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+            NavigationLink {
+                AcknowledgementsView(strings: strings)
+            } label: {
+                Label {
+                    Text(strings.acknowledgements)
+                } icon: {
+                    SettingsIcon(symbol: "heart.fill", tint: .pink)
                 }
             }
-            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+        } header: {
+            Text(strings.about)
+        }
+    }
 
-            Button { showingAcknowledgements = true } label: {
-                LabeledContent(strings.acknowledgements) {
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .buttonStyle(.plain)
-
-            LabeledContent(strings.server) {
-                HStack(spacing: 6) {
+    /// Reachability, with a way to re-check. A 404 on the probe path used to read
+    /// as "unreachable" while every real endpoint worked.
+    private var serverRow: some View {
+        LabeledContent {
+            HStack(spacing: 6) {
+                if model.isCheckingServer {
+                    ProgressView().controlSize(.mini)
+                } else {
                     Circle()
                         .fill(serverColor)
                         .frame(width: 8, height: 8)
-                    Text(serverText).foregroundStyle(.secondary)
                 }
+                Text(serverText).foregroundStyle(.secondary)
+                Button {
+                    Task { await model.checkServer() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(strings.checkServer)
             }
-        } header: {
-            Text(strings.about)
+            .padding(.leading, 8)
+        } label: {
+            Label {
+                Text(strings.server)
+            } icon: {
+                SettingsIcon(symbol: "network", tint: .green)
+            }
         }
     }
 
@@ -299,6 +323,29 @@ struct ProfileScreen: View {
         }
     }
 
+    // MARK: Legal
+
+    private var legalSection: some View {
+        Section {
+            ForEach(LegalDocument.allCases) { doc in
+                NavigationLink {
+                    LegalDocumentView(document: doc, strings: strings)
+                } label: {
+                    Label {
+                        Text(doc.title(strings))
+                    } icon: {
+                        SettingsIcon(symbol: doc.symbol, tint: doc.tint)
+                    }
+                }
+                .foregroundStyle(.primary)
+            }
+        } header: {
+            Text(strings.legal)
+        } footer: {
+            Text(strings.legalFooter)
+        }
+    }
+
     // MARK: Sign out
 
     private var signOutSection: some View {
@@ -312,6 +359,13 @@ struct ProfileScreen: View {
             .buttonStyle(.plain)
             .foregroundStyle(.red)
         }
+    }
+
+    private func openAppSettings() {
+        #if os(iOS)
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+        #endif
     }
 }
 
@@ -335,13 +389,13 @@ private struct SettingsIcon: View {
 /// The signed-in account: avatar, name, address, admin badge.
 private struct AccountRow: View {
     let profile: UserProfile
-    @Environment(Preferences.self) private var preferences
+    let strings: Strings
 
     var body: some View {
         HStack(spacing: 14) {
             AvatarView(profile: profile, size: 52)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(profile.displayName)
                     .font(.headline)
                     .lineLimit(1)
@@ -352,19 +406,19 @@ private struct AccountRow: View {
                     .truncationMode(.middle)
 
                 if profile.isAdmin {
-                    Text(preferences.strings.admin.uppercased())
+                    Text(strings.admin.uppercased())
                         .font(.caption2.weight(.bold))
                         .tracking(0.6)
                         .foregroundStyle(.red)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(.red.opacity(0.12), in: .rect(cornerRadius: 4))
-                        .padding(.top, 2)
+                        .padding(.top, 1)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 }
@@ -391,54 +445,65 @@ struct AvatarView: View {
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
-        .overlay(Circle().strokeBorder(.separator, lineWidth: 0.5))
         .accessibilityLabel(profile.displayName)
     }
 
     private var initials: some View {
         Text(profile.initials)
-            .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+            .font(.system(size: size * 0.36, weight: .semibold, design: .rounded))
             .foregroundStyle(.tint)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.tint.opacity(0.14))
+            .background(.tint.opacity(0.15))
     }
 }
 
-/// The accent preset row: real `Button`s with a selection ring, laid out inside
-/// the row the system already provides.
-private struct AccentSwatches: View {
-    @Binding var selection: Color
-    @Binding var preset: Preferences.Accent?
+/// The accent presets: real `Button`s with breathing room, and no outline drawn
+/// around each dot. The selected one is marked by a ring in its own colour only,
+/// which is what Settings does; a black hairline around every swatch made the
+/// row look like a colour picker from another platform.
+private struct AccentRow: View {
+    @Bindable var preferences: Preferences
+    let strings: Strings
 
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(Preferences.Accent.allCases) { accent in
-                Button {
-                    preset = accent
-                    selection = accent.color
-                } label: {
-                    Circle()
-                        .fill(accent.color)
-                        .frame(width: 22, height: 22)
-                        .overlay {
-                            Circle()
-                                .strokeBorder(.primary.opacity(0.18), lineWidth: 0.5)
-                        }
-                        .overlay {
-                            Circle()
-                                .strokeBorder(.background, lineWidth: 2)
-                                .padding(-3)
-                        }
-                        .overlay {
-                            if preset == accent {
-                                Circle()
-                                    .strokeBorder(accent.color, lineWidth: 1.5)
-                                    .padding(-3)
+        LabeledContent {
+            // Nine swatches plus their rings do not fit beside a label on an
+            // iPhone, so they scroll. A fixed row overflows the section instead,
+            // which is what made the circles run past the card edge.
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(Preferences.Accent.allCases) { accent in
+                    Button {
+                        preferences.choose(accent)
+                        Haptics.selection()
+                    } label: {
+                        Circle()
+                            .fill(accent.color)
+                            .frame(width: 22, height: 22)
+                            .overlay {
+                                if preferences.accent == accent {
+                                    Circle()
+                                        .strokeBorder(.primary.opacity(0.55), lineWidth: 1.5)
+                                        .padding(-4)
+                                }
                             }
-                        }
+                            .frame(width: 24, height: 24)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(accent.title(strings))
+                    .accessibilityAddTraits(preferences.accent == accent ? [.isSelected] : [])
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(accent.title(.en))
+                .padding(.leading, 8)
+                .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
+        } label: {
+            Label {
+                Text(strings.accent)
+            } icon: {
+                SettingsIcon(symbol: "paintpalette.fill", tint: .pink)
             }
         }
     }
@@ -448,14 +513,15 @@ private struct AccentSwatches: View {
 /// dark does not need a scroll to Appearance.
 struct AppearanceMenu: View {
     @Environment(Preferences.self) private var preferences
+    let strings: Strings
 
     var body: some View {
         @Bindable var preferences = preferences
 
         Menu {
-            Picker(preferences.strings.theme, selection: $preferences.appearance) {
+            Picker(strings.theme, selection: $preferences.appearance) {
                 ForEach(Preferences.Appearance.allCases) { option in
-                    Label(option.title(preferences.strings), systemImage: option.symbol)
+                    Label(option.title(strings), systemImage: option.symbol)
                         .tag(option)
                 }
             }
@@ -464,6 +530,6 @@ struct AppearanceMenu: View {
             Image(systemName: preferences.appearance.symbol)
                 .contentTransition(.symbolEffect(.replace))
         }
-        .accessibilityLabel(preferences.strings.theme)
+        .accessibilityLabel(strings.theme)
     }
 }

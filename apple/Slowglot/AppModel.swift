@@ -11,13 +11,17 @@ enum AppTab: Hashable {
 }
 
 /// A translation handed from History or Contexts to the translator.
+///
+/// `result` is the point: reopening a history row shows the stored answer and
+/// spends no request. `reopen` is only set when the source text has no answer,
+/// and even then the translator asks before translating.
 struct TranslateHandoff: Hashable, Identifiable {
     let id = UUID()
     var sourceText: String
     var sourceLang: Language
     var targetLang: Language
     var context: String
-    /// A saved answer, if the row already has one. Restoring it costs no request.
+    /// A saved answer, if the row already has one.
     var result: String?
 }
 
@@ -30,6 +34,9 @@ final class AppModel {
     let auth: AuthSession
     var preferences = Preferences()
 
+    /// The catalogue for the language iOS is showing the app in.
+    private(set) var strings: Strings = .current()
+
     var selectedTab: AppTab = .translate
     /// Set by History/Contexts, consumed by Translate.
     var handoff: TranslateHandoff?
@@ -38,7 +45,10 @@ final class AppModel {
 
     var ban: BanStatus = .clear
     var unreadNotifications = 0
+    /// Nil until the first check finishes.
     var serverReachable: Bool?
+    var isCheckingServer = false
+
     /// `true` when the app was started with a demo profile (DEBUG builds only).
     /// Requests behave normally but a 401 no longer signs the user out, because
     /// there is no account to sign out of.
@@ -65,6 +75,8 @@ final class AppModel {
     /// Restore the session, push the token into the client, then refresh the
     /// values the chrome shows. Safe to call more than once.
     func bootstrap() async {
+        refreshStrings()
+
         #if DEBUG
         // `-demoSession` (scheme argument or `open --args -demoSession`) skips
         // Google so the UI can be worked on offline. Release builds have no
@@ -72,14 +84,15 @@ final class AppModel {
         if DemoFlags.demoSession {
             isDemoSession = true
             auth.enterDemoSession()
+            applyDemoTab()
             // A demo profile still uses a token already on the device, so the
             // screens run against the real server when one is available.
-            applyDemoTab()
             await api.setIDToken(Keychain.shared.string(for: .idToken))
-            serverReachable = await api.health() != nil
+            await checkServer()
             return
         }
         #endif
+
         await auth.restore()
         #if DEBUG
         applyDemoTab()
@@ -88,21 +101,6 @@ final class AppModel {
         guard case .signedIn = auth.state else { return }
         await refreshServerState()
     }
-
-    #if DEBUG
-    /// `-tab profile` opens a screen directly. Applied after the session is
-    /// settled, because the tab bar does not exist until then and an early
-    /// selection is dropped when it is created.
-    private func applyDemoTab() {
-        switch DemoFlags.tab?.lowercased() {
-        case "contexts": selectedTab = .contexts
-        case "history": selectedTab = .history
-        case "profile": selectedTab = .profile
-        case "translate": selectedTab = .translate
-        default: break
-        }
-    }
-    #endif
 
     func didSignIn() async {
         await api.setIDToken(auth.currentToken)
@@ -122,19 +120,51 @@ final class AppModel {
         ban = (await banStatus) ?? .clear
         let list = (await notifications) ?? []
         unreadNotifications = list.filter { !$0.isRead }.count
+        await checkServer()
+    }
+
+    /// The reachability row in Profile. `health` is unauthenticated, so this
+    /// answers even when the token is the thing that is wrong.
+    func checkServer() async {
+        isCheckingServer = true
+        defer { isCheckingServer = false }
         serverReachable = await api.health() != nil
+    }
+
+    /// Reads the language the system is presenting the app in. Called at launch
+    /// and again when the window becomes active, because iOS can change it
+    /// while the app is in the background. Changing it relaunches the app.
+    func refreshStrings() {
+        let current = Strings.current()
+        if current.code != strings.code {
+            strings = current
+        }
     }
 
     // MARK: Language defaults
 
-    /// The pair shown on a fresh translator screen: the interface language, or
-    /// English when the interface is English, and Russian as the other side.
+    /// The pair shown on a fresh translator screen: Russian to English for an
+    /// English interface, and the other way for a Russian one.
     var defaultPair: (source: Language, target: Language) {
         let russian = Language.named("ru") ?? .auto
         let english = Language.named("en-US") ?? .auto
-        if preferences.interfaceLanguage == .russian {
+        if strings.code == "ru" {
             return (english, russian)
         }
         return (russian, english)
     }
+
+    #if DEBUG
+    /// `-tab profile` opens a screen directly. Applied after the session is
+    /// settled, because the tab bar does not exist until then.
+    private func applyDemoTab() {
+        switch DemoFlags.tab?.lowercased() {
+        case "contexts": selectedTab = .contexts
+        case "history": selectedTab = .history
+        case "profile": selectedTab = .profile
+        case "translate": selectedTab = .translate
+        default: break
+        }
+    }
+    #endif
 }

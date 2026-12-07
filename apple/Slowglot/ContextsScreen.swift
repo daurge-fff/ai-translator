@@ -7,11 +7,16 @@ import SlowglotKit
 /// are the same thing.
 struct ContextsScreen: View {
     @Environment(AppModel.self) private var model
-    @Environment(Preferences.self) private var preferences
     @Environment(\.modelContext) private var context
 
     @Query(sort: \ContextTemplate.createdAt, order: .reverse)
     private var templates: [ContextTemplate]
+
+    @State private var presets: [AppConfig.Preset] = []
+    @State private var editing: ContextTemplate?
+    @State private var creating = false
+
+    private var strings: Strings { model.strings }
 
     /// Pinned situations first, then newest — the same order the list shows.
     private var orderedTemplates: [ContextTemplate] {
@@ -20,12 +25,6 @@ struct ContextsScreen: View {
             return lhs.createdAt > rhs.createdAt
         }
     }
-
-    @State private var presets: [AppConfig.Preset] = []
-    @State private var editing: ContextTemplate?
-    @State private var creating = false
-
-    private var strings: Strings { preferences.strings }
 
     var body: some View {
         Group {
@@ -57,12 +56,12 @@ struct ContextsScreen: View {
         }
         .sheet(item: $editing) { template in
             NavigationStack {
-                ContextEditor(template: template)
+                ContextEditor(template: template, strings: strings)
             }
         }
         .sheet(isPresented: $creating) {
             NavigationStack {
-                ContextEditor(template: nil)
+                ContextEditor(template: nil, strings: strings)
             }
         }
         .task { await loadPresets() }
@@ -76,7 +75,7 @@ struct ContextsScreen: View {
                         Button {
                             use(preset.context)
                         } label: {
-                            row(
+                            ContextRow(
                                 title: preset.title,
                                 subtitle: preset.context,
                                 pinned: false,
@@ -102,7 +101,7 @@ struct ContextsScreen: View {
                         Button {
                             use(template.situation)
                         } label: {
-                            row(
+                            ContextRow(
                                 title: template.title,
                                 subtitle: template.situation,
                                 pinned: template.isPinned,
@@ -162,35 +161,6 @@ struct ContextsScreen: View {
         .slowglotListChrome()
     }
 
-    private func row(title: String, subtitle: String, pinned: Bool, isPreset: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: isPreset ? "sparkles" : "text.book.closed.fill")
-                .foregroundStyle(isPreset ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .padding(.top, 2)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                    if pinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-                }
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 2)
-        .contentShape(.rect)
-    }
-
     // MARK: Actions
 
     private func loadPresets() async {
@@ -220,19 +190,56 @@ struct ContextsScreen: View {
     }
 }
 
+/// One situation row. Kept out of the list body so the swipe and context menu
+/// wrap a view that does not change identity between render passes.
+private struct ContextRow: View {
+    let title: String
+    let subtitle: String
+    let pinned: Bool
+    let isPreset: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: isPreset ? "sparkles" : "text.book.closed.fill")
+                .foregroundStyle(isPreset ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                    if pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        .contentShape(.rect)
+    }
+}
+
 /// Create or edit a situation. A `Form`, so it looks like every other editing
 /// sheet on the platform.
 struct ContextEditor: View {
     let template: ContextTemplate?
+    let strings: Strings
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    @Environment(Preferences.self) private var preferences
 
     @State private var title = ""
     @State private var situation = ""
 
-    private var strings: Strings { preferences.strings }
     private var canSave: Bool {
         !title.trimmingCharacters(in: .whitespaces).isEmpty
             && !situation.trimmingCharacters(in: .whitespaces).isEmpty

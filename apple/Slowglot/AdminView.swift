@@ -9,15 +9,13 @@ import SlowglotKit
 /// reconcile.
 struct AdminView: View {
     @Environment(AppModel.self) private var model
-    @Environment(Preferences.self) private var preferences
+    let strings: Strings
 
     @State private var bans: [Ban] = []
     @State private var incidents: [Incident] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var showingBanForm = false
-
-    private var strings: Strings { preferences.strings }
 
     var body: some View {
         List {
@@ -101,7 +99,7 @@ struct AdminView: View {
             }
         }
         .slowglotListChrome()
-        .navigationTitle(preferences.strings.adminTitle)
+        .navigationTitle(strings.adminTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -182,7 +180,9 @@ private struct BanForm: View {
     let onSave: (String, String, String, String, String?) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(Preferences.self) private var preferences
+    @Environment(AppModel.self) private var model
+
+    private var strings: Strings { model.strings }
 
     @State private var value = ""
     @State private var type = "user"
@@ -243,7 +243,7 @@ private struct BanForm: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(preferences.strings.cancel) { dismiss() }
+                Button(strings.cancel) { dismiss() }
             }
         }
     }

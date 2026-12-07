@@ -42,10 +42,13 @@ APPLESCRIPT
 fi
 
 sleep 0.5
-osascript <<APPLESCRIPT
+# Paste rather than type: a non-Latin keyboard layout turns keystrokes into the
+# wrong characters, which silently tests something else.
+printf '%s' "${text}" | pbcopy
+osascript <<'APPLESCRIPT'
 tell application "System Events"
   tell process "Slowglot"
-    keystroke "${text}"
+    keystroke "v" using command down
   end tell
 end tell
 APPLESCRIPT

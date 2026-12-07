@@ -4,14 +4,19 @@ import SlowglotKit
 
 /// The translator.
 ///
-/// A `Form`, so the sections, insets and separators are the platform's. Both
-/// text fields are `TextField(axis: .vertical)`: on iOS they grow with the
-/// content and support `submitLabel`, and on macOS the same code gives a normal
-/// text view — no `TextEditor` branch per platform.
+/// Translation is the product, so it gets the whole screen: the source on top and
+/// the answer underneath, or side by side when the window is wide. Language
+/// switching lives in one bar with the swap control between the two sides, and
+/// everything else — paste, copy, share, clear — is in a single row at the
+/// bottom that never covers text.
+///
+/// The only chrome is system: material bars, glass buttons, a `TextEditor` that
+/// grows, and the platform's own menus for the language lists.
 struct TranslateScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
     @Environment(\.modelContext) private var context
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var sourceText = ""
     @State private var result = ""
@@ -21,10 +26,17 @@ struct TranslateScreen: View {
     @State private var isTranslating = false
     @State private var errorMessage: String?
     @State private var lastRequest: TranslateRequest?
-    @State private var showingSituationSheet = false
-    @State private var copiedAt: Date?
+    @State private var pickingSide: LanguageSide?
+    @State private var showingSituation = false
+    @State private var copied = false
 
-    private var strings: Strings { preferences.strings }
+    private var strings: Strings { model.strings }
+    private var isWide: Bool { sizeClass == .regular }
+
+    private enum LanguageSide: String, Identifiable {
+        case source, target
+        var id: String { rawValue }
+    }
 
     /// Everything that changes what the translation should be. `task(id:)` runs
     /// again whenever it changes, which is the debounce trigger.
@@ -40,24 +52,41 @@ struct TranslateScreen: View {
     }
 
     var body: some View {
-        Form {
-            languageSection
-            sourceSection
-            situationSection
-            resultSection
+        Group {
+            if isWide {
+                HStack(spacing: 0) {
+                    sourcePane
+                    Divider()
+                    resultPane
+                }
+            } else {
+                VStack(spacing: 0) {
+                    sourcePane
+                    Divider()
+                    resultPane
+                }
+            }
         }
-        .formStyle(.grouped)
-        .scrollDismissesKeyboard(.interactively)
+        .background(.background)
+        .safeAreaInset(edge: .top, spacing: 0) { languageBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         .navigationTitle(strings.translate)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
-        .toolbar { toolbarContent }
-        .safeAreaInset(edge: .bottom, spacing: 0) { translateBar }
         .task(id: signature) { await debouncedTranslate() }
-        .sheet(isPresented: $showingSituationSheet) {
+        .sheet(item: $pickingSide) { side in
             NavigationStack {
-                SituationPickerSheet(selection: $situation)
+                LanguagePicker(
+                    selection: side == .source ? $sourceLang : $targetLang,
+                    includeAuto: side == .source,
+                    strings: strings
+                )
+            }
+        }
+        .sheet(isPresented: $showingSituation) {
+            NavigationStack {
+                SituationPickerSheet(selection: $situation, strings: strings)
             }
         }
         .onAppear(perform: applyDefaults)
@@ -70,188 +99,231 @@ struct TranslateScreen: View {
         }
     }
 
-    // MARK: Sections
+    // MARK: Language bar
 
-    private var languageSection: some View {
-        Section {
-            LanguageRow(title: strings.sourceLanguage, selection: $sourceLang, includeAuto: true)
+    private var languageBar: some View {
+        HStack(spacing: 10) {
+            languageButton(side: .source, language: sourceLang)
+            swapButton
+            languageButton(side: .target, language: targetLang)
 
-            LanguageRow(title: strings.targetLanguage, selection: $targetLang, includeAuto: false)
+            Spacer(minLength: 8)
 
-            Button {
-                swap(&sourceLang, &targetLang)
-                if sourceLang.isAuto { sourceLang = .named("en-US") ?? sourceLang }
-                Haptics.selection()
-            } label: {
-                Label(strings.swapLanguages, systemImage: "arrow.up.arrow.down")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.borderless)
-            .disabled(sourceLang.isAuto)
+            situationButton
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
     }
 
-    private var sourceSection: some View {
-        Section {
-            // `prompt:` instead of a label: on macOS a `Form` row puts the
-            // label in a leading column and the value on the right, which reads
-            // as a form field rather than a writing area.
-            TextField(text: $sourceText, prompt: Text(strings.sourcePlaceholder), axis: .vertical) {
-                EmptyView()
+    private func languageButton(side: LanguageSide, language: Language) -> some View {
+        Button {
+            pickingSide = side
+        } label: {
+            HStack(spacing: 6) {
+                if !language.flag.isEmpty {
+                    Text(language.flag)
+                }
+                Text(language.isAuto && side == .source ? strings.detectLanguage : language.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .labelsHidden()
-            .lineLimit(3...10)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+        }
+        .buttonStyle(.chrome)
+        .accessibilityLabel(
+            side == .source
+                ? "\(strings.sourceLanguage): \(language.name)"
+                : "\(strings.targetLanguage): \(language.name)"
+        )
+    }
+
+    /// Between the two languages, where it belongs: one control that swaps the
+    /// pair, not a full-width row that reads as a form field.
+    private var swapButton: some View {
+        Button {
+            let previousSource = sourceLang
+            withAnimation(.snappy) {
+                sourceLang = targetLang
+                targetLang = previousSource.isAuto ? (Language.named("en-US") ?? targetLang) : previousSource
+            }
+            Haptics.selection()
+        } label: {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.footnote.weight(.semibold))
+                .frame(width: 28, height: 28)
+        }
+        .buttonStyle(.chrome)
+        .accessibilityLabel(strings.swapLanguages)
+    }
+
+    private var situationButton: some View {
+        Button {
+            showingSituation = true
+        } label: {
+            Image(systemName: situation.isEmpty ? "text.book.closed" : "text.book.closed.fill")
+                .font(.footnote.weight(.semibold))
+                .frame(width: 28, height: 28)
+                .overlay(alignment: .topTrailing) {
+                    if !situation.isEmpty {
+                        Circle().fill(.tint).frame(width: 6, height: 6).offset(x: 2, y: -2)
+                    }
+                }
+        }
+        .buttonStyle(.chrome)
+        .accessibilityLabel(strings.situation)
+    }
+
+    // MARK: Panes
+
+    private var sourcePane: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $sourceText)
+                .font(.title3)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
                 #if os(iOS)
                 .textInputAutocapitalization(.sentences)
                 #endif
-                .font(.body)
-        } header: {
-            HStack {
-                Text(strings.sourceTextLabel)
-                Spacer()
-                Text(sourceText.count.formatted())
+                .accessibilityLabel(strings.sourcePlaceholder)
+
+            if sourceText.isEmpty {
+                Text(strings.sourcePlaceholder)
+                    .font(.title3)
                     .foregroundStyle(.tertiary)
-                    .monospacedDigit()
+                    .padding(.horizontal, 17)
+                    .padding(.vertical, 16)
+                    .allowsHitTesting(false)
             }
+
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var situationSection: some View {
-        Section {
-            Button {
-                showingSituationSheet = true
-            } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "text.book.closed")
-                        .foregroundStyle(.tint)
-                    if situation.isEmpty {
-                        Text(strings.situationPlaceholder)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading)
-                    } else {
-                        Text(situation)
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
+    private var resultPane: some View {
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                if let errorMessage {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                            .font(.callout)
+                        Button(strings.retry) {
+                            Task { await translateNow(force: true) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 17)
+                    .padding(.vertical, 16)
+                } else if result.isEmpty {
+                    Text(strings.translationPlaceholder)
+                        .font(.title3)
                         .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 16)
+                } else {
+                    Text(result)
+                        .font(.title3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 16)
                 }
             }
-            .buttonStyle(.plain)
-        } header: {
-            Text(strings.situation)
+            .scrollDismissesKeyboard(.interactively)
+
+            if isTranslating {
+                VStack {
+                    Spacer()
+                    ProgressView()
+                        .controlSize(.regular)
+                        .padding(.bottom, 20)
+                }
+                .frame(maxWidth: .infinity)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary.opacity(0.25))
+        .animation(.default, value: isTranslating)
     }
 
-    @ViewBuilder
-    private var resultSection: some View {
-        Section {
-            if let errorMessage {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                        .font(.callout)
-                    Button(strings.retry) {
-                        Task { await translateNow() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-            } else if result.isEmpty {
-                Text(strings.translationPlaceholder)
-                    .foregroundStyle(.tertiary)
-            } else {
-                Text(result)
-                    .textSelection(.enabled)
-                    .font(.body)
-            }
-        } header: {
-            HStack {
-                Text(strings.resultLabel)
-                Spacer()
-                if isTranslating {
-                    ProgressView().controlSize(.mini)
-                }
-            }
-        }
-    }
+    // MARK: Action bar
 
-    // MARK: Toolbar
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if !result.isEmpty {
-                Button {
-                    copy()
-                } label: {
-                    Label(strings.copyAction, systemImage: copiedAt == nil ? "doc.on.doc" : "checkmark")
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .help(strings.copyAction)
-
-                ShareLink(item: result) {
-                    Label(strings.shareAction, systemImage: "square.and.arrow.up")
-                }
-                .help(strings.shareAction)
-            }
-
-            if !sourceText.isEmpty {
-                Button(role: .destructive) {
-                    sourceText = ""
-                    result = ""
-                    errorMessage = nil
-                } label: {
-                    Label(strings.clearAction, systemImage: "xmark.circle")
-                }
-                .help(strings.clearAction)
-            }
-        }
-
-        ToolbarItem(placement: .cancellationAction) {
+    private var actionBar: some View {
+        HStack(spacing: 10) {
             Button {
                 pasteFromClipboard()
             } label: {
                 Label(strings.pasteAction, systemImage: "doc.on.clipboard")
             }
-            .help(strings.pasteAction)
-        }
-    }
+            .disabled(sourceText.isEmpty && clipboardIsEmpty)
 
-    /// The primary action sits in a safe-area inset above the tab bar: it is
-    /// always reachable, and it costs no screen space when the form scrolls.
-    @ViewBuilder
-    private var translateBar: some View {
-        if !preferences.autoTranslate {
-            VStack(spacing: 0) {
-                Divider()
+            Button(role: .destructive) {
+                withAnimation {
+                    sourceText = ""
+                    result = ""
+                    errorMessage = nil
+                    lastRequest = nil
+                }
+            } label: {
+                Label(strings.clearAction, systemImage: "xmark.circle")
+            }
+            .disabled(sourceText.isEmpty && result.isEmpty)
+
+            Spacer(minLength: 0)
+
+            if !result.isEmpty {
                 Button {
-                    Task { await translateNow() }
+                    copyResult()
                 } label: {
-                    HStack(spacing: 8) {
-                        if isTranslating { ProgressView().controlSize(.small) }
-                        Text(isTranslating ? strings.translating : strings.translateAction)
+                    Label(copied ? strings.savedToHistory : strings.copyAction,
+                          systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .labelStyle(.iconOnly)
+                .help(strings.copyAction)
+
+                ShareLink(item: result) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel(strings.shareAction)
+            }
+
+            if !preferences.autoTranslate {
+                Button {
+                    Task { await translateNow(force: true) }
+                } label: {
+                    if isTranslating {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(strings.translateAction)
                             .fontWeight(.semibold)
                     }
-                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .padding(.horizontal)
-                .padding(.vertical, 10)
                 .disabled(sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTranslating)
             }
-            .background(.bar)
         }
+        .buttonStyle(.chrome)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 
     // MARK: Behaviour
 
     private func applyDefaults() {
-        if case .auto = sourceLang, case .auto = targetLang {
+        if sourceLang.isAuto && targetLang.isAuto {
             let pair = model.defaultPair
             sourceLang = pair.source
             targetLang = pair.target
@@ -259,14 +331,30 @@ struct TranslateScreen: View {
         restoreHandoff()
     }
 
+    /// A history row already has its answer. Showing it costs nothing, and the
+    /// request is recorded as answered so the debounce does not spend again.
     private func restoreHandoff() {
         guard let handoff = model.handoff else { return }
         sourceText = handoff.sourceText
         sourceLang = handoff.sourceLang
         targetLang = handoff.targetLang
         situation = handoff.context
-        result = handoff.result ?? ""
         errorMessage = nil
+
+        if let stored = handoff.result, !stored.isEmpty {
+            result = stored
+            lastRequest = TranslateRequest(
+                sourceText: handoff.sourceText,
+                sourceLang: handoff.sourceLang.code,
+                targetLang: handoff.targetLang.code,
+                userContext: handoff.context,
+                regionalVariant: handoff.targetLang.regionalVariant ?? ""
+            )
+        } else {
+            result = ""
+            lastRequest = nil
+        }
+
         model.handoff = nil
         model.selectedTab = .translate
     }
@@ -276,7 +364,7 @@ struct TranslateScreen: View {
     private func debouncedTranslate() async {
         guard preferences.autoTranslate else { return }
         guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            result = ""
+            if !result.isEmpty { result = "" }
             errorMessage = nil
             return
         }
@@ -289,7 +377,7 @@ struct TranslateScreen: View {
         await translateNow()
     }
 
-    private func translateNow() async {
+    private func translateNow(force: Bool = false) async {
         let text = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
@@ -302,7 +390,8 @@ struct TranslateScreen: View {
         )
 
         // Identical request already answered: nothing to spend.
-        if lastRequest == request, !result.isEmpty { return }
+        if !force, lastRequest == request, !result.isEmpty { return }
+        if lastRequest == request, !force { return }
 
         isTranslating = true
         errorMessage = nil
@@ -312,7 +401,7 @@ struct TranslateScreen: View {
             let translation = try await model.api.translate(request)
             lastRequest = request
             withAnimation(.default) { result = translation.translation }
-            save(translation, request: request)
+            store(translation, request: request)
             if preferences.haptics { Haptics.success() }
         } catch let APIError.banned(status) {
             model.ban = status
@@ -325,60 +414,75 @@ struct TranslateScreen: View {
                 model.didSignOut()
             }
         } catch {
-            errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            errorMessage = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
     }
 
-    /// One history row per finished translation. `groupID` is carried over while
-    /// the same text keeps being re-translated after a small edit, so the
-    /// history does not fill with near-identical rows.
-    private func save(_ translation: TranslationResult, request: TranslateRequest) {
-        let descriptor = FetchDescriptor<TranslationRecord>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+    /// One history row per finished translation, written locally first and
+    /// pushed to the account in the background.
+    private func store(_ translation: TranslationResult, request: TranslateRequest) {
+        let descriptor = FetchDescriptor<TranslationRecord>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
         let recent = (try? context.fetch(descriptor))?.first
-        let sameDraft = recent.map {
+        let continues = recent.map {
             $0.sourceLangCode == request.sourceLang
                 && $0.targetLangCode == request.targetLang
                 && $0.userContext == request.userContext
                 && Date().timeIntervalSince($0.createdAt) < 120
         } ?? false
 
-        if sameDraft, let recent {
+        if continues, let recent {
             recent.translatedText = translation.translation
             recent.sourceText = translation.sourceText
             recent.createdAt = Date()
+            HistorySync.save(recent, context: context, api: model.api)
         } else {
-            context.insert(TranslationRecord(
+            let record = TranslationRecord(
                 translatedText: translation.translation,
                 sourceText: translation.sourceText,
                 sourceLangCode: translation.sourceLang,
                 targetLangCode: translation.targetLang,
                 userContext: translation.contextUsed
-            ))
+            )
+            context.insert(record)
+            HistorySync.save(record, context: context, api: model.api)
         }
-        try? context.save()
     }
 
     // MARK: Clipboard
 
-    private func pasteFromClipboard() {
+    private var clipboardIsEmpty: Bool {
         #if os(iOS)
-        sourceText = UIPasteboard.general.string ?? sourceText
+        UIPasteboard.general.hasStrings == false
         #elseif os(macOS)
-        sourceText = NSPasteboard.general.string(forType: .string) ?? sourceText
+        NSPasteboard.general.string(forType: .string)?.isEmpty ?? true
+        #else
+        true
         #endif
     }
 
-    private func copy() {
+    private func pasteFromClipboard() {
+        #if os(iOS)
+        if let value = UIPasteboard.general.string { sourceText = value }
+        #elseif os(macOS)
+        if let value = NSPasteboard.general.string(forType: .string) { sourceText = value }
+        #endif
+        Haptics.selection()
+    }
+
+    private func copyResult() {
         #if os(iOS)
         UIPasteboard.general.string = result
         #elseif os(macOS)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(result, forType: .string)
         #endif
-        withAnimation { copiedAt = Date() }
+        withAnimation { copied = true }
+        Haptics.selection()
         Task {
-            try? await Task.sleep(for: .seconds(2))
-            withAnimation { copiedAt = nil }
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation { copied = false }
         }
     }
 }
@@ -389,40 +493,8 @@ import UIKit
 import AppKit
 #endif
 
-/// A row that opens the language list as a sheet.
-private struct LanguageRow: View {
-    let title: String
-    @Binding var selection: Language
-    var includeAuto: Bool
-
-    @Environment(Preferences.self) private var preferences
-    @State private var showingPicker = false
-
-    var body: some View {
-        Button {
-            showingPicker = true
-        } label: {
-            LabeledContent(title) {
-                HStack(spacing: 6) {
-                    if !selection.flag.isEmpty { Text(selection.flag) }
-                    Text(selection.name)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .sheet(isPresented: $showingPicker) {
-            NavigationStack {
-                LanguagePicker(selection: $selection, includeAuto: includeAuto)
-            }
-        }
-    }
-}
-
-/// Haptics in one place so the pattern is the same everywhere.
+/// Haptics in one place so the pattern is the same everywhere. No-op where the
+/// platform has no taptic engine.
 enum Haptics {
     static func success() {
         #if os(iOS)

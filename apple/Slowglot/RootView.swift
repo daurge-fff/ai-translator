@@ -6,8 +6,7 @@ import SlowglotKit
 ///
 /// Everything here is a system container. The tabs are a plain `TabView`; on
 /// iPad and macOS it becomes the platform's own sidebar through
-/// `.tabViewStyle(.sidebarAdaptable)`, which is a system behaviour rather than a
-/// custom bar.
+/// `.tabViewStyle(.sidebarAdaptable)`.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
@@ -39,25 +38,25 @@ struct RootView: View {
 
     private func signedInShell(selection: Binding<AppTab>) -> some View {
         TabView(selection: selection) {
-            Tab(preferences.strings.translate, systemImage: "character.bubble", value: AppTab.translate) {
+            Tab(model.strings.translate, systemImage: "character.bubble", value: AppTab.translate) {
                 NavigationStack {
                     TranslateScreen()
                 }
             }
 
-            Tab(preferences.strings.contexts, systemImage: "text.book.closed", value: AppTab.contexts) {
+            Tab(model.strings.contexts, systemImage: "text.book.closed", value: AppTab.contexts) {
                 NavigationStack {
                     ContextsScreen()
                 }
             }
 
-            Tab(preferences.strings.history, systemImage: "clock.arrow.circlepath", value: AppTab.history) {
+            Tab(model.strings.history, systemImage: "clock.arrow.circlepath", value: AppTab.history) {
                 NavigationStack {
                     HistoryScreen()
                 }
             }
 
-            Tab(preferences.strings.profile, systemImage: "person.crop.circle", value: AppTab.profile) {
+            Tab(model.strings.profile, systemImage: "person.crop.circle", value: AppTab.profile) {
                 NavigationStack {
                     ProfileScreen()
                 }
@@ -87,7 +86,6 @@ struct RootView: View {
 /// a ban pauses translation but leaves history and settings usable.
 private struct BannerHost: View {
     @Environment(AppModel.self) private var model
-    @Environment(Preferences.self) private var preferences
     @State private var dismissedBan = false
 
     var body: some View {
@@ -95,12 +93,12 @@ private struct BannerHost: View {
             if model.ban.banned, !dismissedBan {
                 Banner(
                     symbol: "exclamationmark.shield.fill",
-                    title: preferences.strings.bannedTitle,
+                    title: model.strings.bannedTitle,
                     message: model.ban.reason?.isEmpty == false
                         ? model.ban.reason!
-                        : preferences.strings.bannedMessage,
+                        : model.strings.bannedMessage,
                     tint: .red,
-                    action: preferences.strings.dismiss
+                    action: model.strings.dismiss
                 ) {
                     withAnimation { dismissedBan = true }
                 }

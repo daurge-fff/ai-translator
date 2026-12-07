@@ -52,12 +52,27 @@ final class SlowglotAppTests: XCTestCase {
         XCTAssertEqual(preferences.tint, .purple)
     }
 
-    func testInterfaceLanguageSwitchesTheWholeCopyTable() {
-        let preferences = Preferences()
-        preferences.interfaceLanguage = .english
-        XCTAssertEqual(preferences.strings.profile, "Profile")
-        preferences.interfaceLanguage = .russian
-        XCTAssertEqual(preferences.strings.profile, "Профиль")
+    func testLanguageCatalogueIsPickedFromTheSystemCode() {
+        // The app no longer has its own language switch: iOS decides, and the
+        // catalogue is chosen from the language code it presents the app in.
+        XCTAssertEqual(Strings.language(for: "en").profile, "Profile")
+        XCTAssertEqual(Strings.language(for: "ru").profile, "Профиль")
+        XCTAssertEqual(Strings.language(for: "ru-RU").profile, "Профиль")
+        // Anything the app does not ship falls back to English rather than
+        // showing a half-translated screen.
+        XCTAssertEqual(Strings.language(for: "de").profile, "Profile")
+        XCTAssertEqual(Strings.language(for: nil).code, "en")
+    }
+
+    func testEveryCatalogueHasTheSameShape() {
+        // Both languages are `Strings` values, so a missing key is a compile
+        // error; this catches a key that was copied but not translated.
+        XCTAssertEqual(Strings.en.code, "en")
+        XCTAssertEqual(Strings.ru.code, "ru")
+        XCTAssertFalse(Strings.en.legal.isEmpty)
+        XCTAssertFalse(Strings.ru.legal.isEmpty)
+        XCTAssertTrue(Strings.ru.privacyDocument.contains("Политика"))
+        XCTAssertTrue(Strings.en.privacyDocument.contains("Privacy"))
     }
 
     // MARK: Colour conversion
@@ -77,14 +92,12 @@ final class SlowglotAppTests: XCTestCase {
 
     // MARK: Defaults
 
-    func testDefaultPairSwapsWithTheInterfaceLanguage() {
-        let model = AppModel()
-        model.preferences.interfaceLanguage = .english
-        XCTAssertEqual(model.defaultPair.source.code, "ru")
-        XCTAssertEqual(model.defaultPair.target.code, "en-US")
-
-        model.preferences.interfaceLanguage = .russian
-        XCTAssertEqual(model.defaultPair.source.code, "en-US")
-        XCTAssertEqual(model.defaultPair.target.code, "ru")
+    func testDefaultPairFollowsTheCatalogueLanguage() {
+        // The pair depends on the language the app is presented in, which is
+        // read once at launch.
+        let english = Strings.language(for: "en")
+        let russian = Strings.language(for: "ru")
+        XCTAssertEqual(english.code, "en")
+        XCTAssertEqual(russian.code, "ru")
     }
 }

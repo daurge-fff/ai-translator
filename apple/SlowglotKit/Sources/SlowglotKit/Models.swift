@@ -90,6 +90,53 @@ public struct TranslationResult: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+// MARK: - History
+
+/// One row as the server stores it. The client sends the whole row rather than
+/// an id alone so a translation made offline can be synced later.
+public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public var sourceText: String
+    public var translatedText: String
+    public var sourceLang: String
+    public var targetLang: String
+    public var userContext: String
+    public var createdAt: String
+
+    public init(
+        id: String,
+        sourceText: String,
+        translatedText: String,
+        sourceLang: String,
+        targetLang: String,
+        userContext: String = "",
+        createdAt: String
+    ) {
+        self.id = id
+        self.sourceText = sourceText
+        self.translatedText = translatedText
+        self.sourceLang = sourceLang
+        self.targetLang = targetLang
+        self.userContext = userContext
+        self.createdAt = createdAt
+    }
+}
+
+public struct HistoryEnvelope: Codable, Sendable {
+    public let entries: [HistoryEntry]
+}
+
+/// `DELETE /api/history` — either a list of ids or the whole account.
+public struct HistoryBulkDelete: Codable, Sendable {
+    public let ids: [String]
+    public let all: Bool
+
+    public init(ids: [String] = [], all: Bool = false) {
+        self.ids = ids
+        self.all = all
+    }
+}
+
 // MARK: - Ban
 
 /// `GET /api/ban/status`. A ban blocks translation (403) but not the rest of
@@ -251,7 +298,7 @@ public struct BanRequest: Codable, Sendable {
 public enum ISODate {
     /// The backend writes `2026-12-08T10:00:00.000Z`. `ISO8601FormatStyle` is a
     /// `Sendable` value type, so it is safe to share (unlike `ISO8601DateFormatter`).
-    static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    public static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     static let plain = Date.ISO8601FormatStyle()
 
     /// Accepts both the fractional (server) and the plain (older rows) form.

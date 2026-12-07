@@ -2,19 +2,22 @@ import SwiftUI
 import SwiftData
 import SlowglotKit
 
-/// History: the system list, swipe to delete, search, and `ContentUnavailableView`
-/// when there is nothing to show — including "nothing matches" for a search.
+/// History: the system list, swipe to delete, multi-select, search, and
+/// `ContentUnavailableView` when there is nothing to show.
 struct HistoryScreen: View {
     @Environment(AppModel.self) private var model
-    @Environment(Preferences.self) private var preferences
     @Environment(\.modelContext) private var context
 
     @Query(sort: \TranslationRecord.createdAt, order: .reverse) private var records: [TranslationRecord]
 
     @State private var query = ""
+    @State private var selection = Set<PersistentIdentifier>()
+    @State private var isSelecting = false
     @State private var showingDeleteAll = false
+    @State private var showingDeleteSelected = false
+    @State private var didSync = false
 
-    private var strings: Strings { preferences.strings }
+    private var strings: Strings { model.strings }
 
     private var filtered: [TranslationRecord] {
         records.filter { $0.matches(query) }
@@ -46,70 +49,148 @@ struct HistoryScreen: View {
                 list
             }
         }
-        .navigationTitle(strings.history)
+        .navigationTitle(isSelecting ? "\(selection.count)" : strings.history)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
+        .navigationBarBackButtonHidden(isSelecting)
         #endif
         .searchable(text: $query, prompt: strings.searchHistory)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(role: .destructive) {
-                    showingDeleteAll = true
-                } label: {
-                    Label(strings.deleteAll, systemImage: "trash")
-                }
-                .disabled(records.isEmpty)
-            }
-        }
+        .toolbar { toolbar }
         .confirmationDialog(strings.deleteAllTitle, isPresented: $showingDeleteAll, titleVisibility: .visible) {
             Button(strings.deleteAll, role: .destructive) { deleteAll() }
             Button(strings.cancel, role: .cancel) {}
         } message: {
             Text(strings.deleteAllMessage)
         }
+        .confirmationDialog(strings.deleteSelectedTitle, isPresented: $showingDeleteSelected, titleVisibility: .visible) {
+            Button(strings.deleteSelected, role: .destructive) { deleteSelected() }
+            Button(strings.cancel, role: .cancel) {}
+        }
+        .task {
+            // The account's history is pulled once per appearance of the screen,
+            // then left to the local store.
+            guard !didSync else { return }
+            didSync = true
+            await HistorySync.pull(into: context, api: model.api)
+            await HistorySync.retryPending(context: context, api: model.api)
+        }
     }
 
+    // MARK: List
+
     private var list: some View {
-        List {
+        List(selection: $selection) {
             ForEach(grouped, id: \.title) { group in
                 Section(group.title) {
                     ForEach(group.items) { record in
-                        Button {
-                            open(record)
-                        } label: {
-                            HistoryRow(record: record)
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                delete(record)
-                            } label: {
-                                Label(strings.delete, systemImage: "trash")
-                            }
-                        }
-                        .contextMenu {
-                            Button {
-                                open(record)
-                            } label: {
-                                Label(strings.translateAction, systemImage: "arrow.uturn.backward")
-                            }
-                            Button {
-                                copy(record.translatedText)
-                            } label: {
-                                Label(strings.copyAction, systemImage: "doc.on.doc")
-                            }
-                            Divider()
-                            Button(role: .destructive) {
-                                delete(record)
-                            } label: {
-                                Label(strings.delete, systemImage: "trash")
-                            }
-                        }
+                        row(record)
                     }
                 }
             }
         }
         .slowglotListChrome()
+        #if os(iOS)
+        .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
+        #endif
+    }
+
+    @ViewBuilder
+    private func row(_ record: TranslationRecord) -> some View {
+        if isSelecting {
+            // A plain row in selection mode: the system draws the checkmark and
+            // handles the tap, so nothing is highlighted after the finger lifts.
+            HistoryRow(record: record, strings: strings, showsTime: true)
+                .tag(record.persistentModelID)
+        } else {
+            Button {
+                open(record)
+            } label: {
+                HistoryRow(record: record, strings: strings, showsTime: true)
+            }
+            // `.plain` keeps the row from lighting up and staying lit after a
+            // long press; the context menu gets its own preview for free.
+            .buttonStyle(.plain)
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button(role: .destructive) {
+                    HistorySync.delete([record], context: context, api: model.api)
+                } label: {
+                    Label(strings.delete, systemImage: "trash")
+                }
+            }
+            .contextMenu {
+                Button {
+                    open(record)
+                } label: {
+                    Label(strings.translateAction, systemImage: "arrow.uturn.backward")
+                }
+                Button {
+                    copy(record.translatedText)
+                } label: {
+                    Label(strings.copyAction, systemImage: "doc.on.doc")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    HistorySync.delete([record], context: context, api: model.api)
+                } label: {
+                    Label(strings.delete, systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    // MARK: Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            if isSelecting {
+                Button(strings.doneSelecting) {
+                    withAnimation {
+                        isSelecting = false
+                        selection.removeAll()
+                    }
+                }
+            } else {
+                Menu {
+                    Button {
+                        withAnimation { isSelecting = true }
+                    } label: {
+                        Label(strings.select, systemImage: "checkmark.circle")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        showingDeleteAll = true
+                    } label: {
+                        Label(strings.deleteAll, systemImage: "trash")
+                    }
+                } label: {
+                    Label(strings.select, systemImage: "ellipsis.circle")
+                }
+                .disabled(records.isEmpty)
+            }
+        }
+
+        if isSelecting {
+            #if os(iOS)
+            ToolbarItem(placement: .bottomBar) {
+                Button(role: .destructive) {
+                    showingDeleteSelected = true
+                } label: {
+                    Label(strings.deleteSelected, systemImage: "trash")
+                }
+                .disabled(selection.isEmpty)
+            }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                Button(role: .destructive) {
+                    showingDeleteSelected = true
+                } label: {
+                    Label(strings.deleteSelected, systemImage: "trash")
+                }
+                .disabled(selection.isEmpty)
+            }
+            #endif
+        }
     }
 
     // MARK: Actions
@@ -127,17 +208,19 @@ struct HistoryScreen: View {
         model.selectedTab = .translate
     }
 
-    private func delete(_ record: TranslationRecord) {
+    private func deleteSelected() {
+        let chosen = records.filter { selection.contains($0.persistentModelID) }
         withAnimation {
-            context.delete(record)
-            try? context.save()
+            HistorySync.delete(chosen, context: context, api: model.api)
+            selection.removeAll()
+            isSelecting = false
         }
     }
 
     private func deleteAll() {
         withAnimation {
-            for record in records { context.delete(record) }
-            try? context.save()
+            HistorySync.clear(context: context, api: model.api)
+            selection.removeAll()
         }
     }
 
@@ -148,17 +231,16 @@ struct HistoryScreen: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         #endif
+        Haptics.selection()
     }
 
     private func title(for day: Date) -> String {
         let calendar = Calendar.current
         if calendar.isDateInToday(day) { return strings.today }
         if calendar.isDateInYesterday(day) { return strings.yesterday }
-        // `environment(\.locale)` does not reach a `Date.formatted` with an
-        // explicit style, so the locale is attached to the style itself.
         return day.formatted(
             .dateTime.weekday(.wide).day().month(.wide)
-                .locale(preferences.interfaceLanguage.locale)
+                .locale(Locale(identifier: strings.code))
         )
     }
 }
@@ -173,6 +255,8 @@ import AppKit
 /// the source text beneath, then the language pair.
 private struct HistoryRow: View {
     let record: TranslationRecord
+    let strings: Strings
+    var showsTime: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -196,8 +280,10 @@ private struct HistoryRow: View {
                 if !record.targetLanguage.flag.isEmpty { Text(record.targetLanguage.flag) }
                 Text(record.targetLanguage.name)
                 Spacer(minLength: 8)
-                Text(record.createdAt, format: .dateTime.hour().minute())
-                    .monospacedDigit()
+                if showsTime {
+                    Text(record.createdAt, format: .dateTime.hour().minute())
+                        .monospacedDigit()
+                }
             }
             .font(.caption)
             .foregroundStyle(.tertiary)

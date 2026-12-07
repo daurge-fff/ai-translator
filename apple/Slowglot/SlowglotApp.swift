@@ -16,32 +16,46 @@ struct SlowglotApp: App {
                 .environment(model)
                 .environment(model.preferences)
                 .tint(model.preferences.tint)
-                // Every `Text(date, format:)` and `.formatted()` follows the
-                // interface language, not the system one.
-                .environment(\.locale, model.preferences.interfaceLanguage.locale)
                 .preferredColorScheme(model.preferences.appearance.colorScheme)
+                // `Text(date, format:)` follows the interface language, which is
+                // the per-app language iOS chose, not the system locale.
+                .environment(\.locale, Locale(identifier: model.strings.code))
                 .onOpenURL { url in
-                    // Google redirects back through the registered scheme; the
-                    // kit owns the SDK, so the app only forwards the URL.
+                    // A Google redirect, or nothing: the kit owns the SDK.
                     AuthSession.handle(url)
                 }
                 .task { await model.bootstrap() }
                 .modifier(AppStore(container: container))
                 .onAppear {
                     #if DEBUG
+                    DemoFlags.applyLanguage()
                     DemoFlags.apply(to: model.preferences)
+                    model.refreshStrings()
                     if let container { DemoFlags.seedIfNeeded(ModelContext(container)) }
                     #endif
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .didBecomeActive)) { _ in
+                    // The per-app language is applied on the next launch; on this
+                    // one it can only be read again.
+                    model.refreshStrings()
                 }
         }
         #if os(macOS)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 980, height: 700)
+        .defaultSize(width: 1040, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {}
         }
         #endif
     }
+}
+
+private extension Notification.Name {
+    #if os(iOS)
+    static let didBecomeActive = UIApplication.didBecomeActiveNotification
+    #elseif os(macOS)
+    static let didBecomeActive = NSApplication.didBecomeActiveNotification
+    #endif
 }
 
 /// Attaches the SwiftData container when it opened successfully.
@@ -56,3 +70,9 @@ private struct AppStore: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif

@@ -64,6 +64,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/translate/predict", post(routes::predict_route))
         .route("/config", get(routes::config))
         .route("/ban/status", get(routes::ban_status))
+        .route(
+            "/history",
+            get(routes::history_list)
+                .post(routes::history_put)
+                .delete(routes::history_delete_many),
+        )
+        .route("/history/{id}", delete(routes::history_delete))
         .route("/admin/incidents", get(routes::admin_incidents))
         .route("/admin/access-control", get(routes::admin_access_control))
         .route("/admin/bans", post(routes::admin_add_ban))
@@ -98,6 +105,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     Router::new()
         .route("/health", get(routes::health))
+        .route("/api/health", get(routes::health))
         .nest("/api", api)
         .fallback(routes::not_found)
         .layer(middleware::from_fn_with_state(

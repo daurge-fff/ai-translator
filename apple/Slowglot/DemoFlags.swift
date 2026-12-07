@@ -13,14 +13,29 @@ enum DemoFlags {
     static var demoSession: Bool { contains("-demoSession") }
     /// `-appearance dark` / `light` / `system`
     static var appearance: String? { value(after: "-appearance") }
-    /// `-interface ru`
+    /// `-interface ru` — forces the interface copy. The real app follows the
+    /// per-app language in Settings, which a launch argument cannot change.
     static var interface: String? { value(after: "-interface") }
     /// `-accent orange`
     static var accent: String? { value(after: "-accent") }
+    /// `-language ru` — overrides `AppleLanguages` for this launch, which is the
+    /// same key iOS uses for the per-app language. Written before the first
+    /// frame so the catalogue is picked up immediately.
+    @MainActor
+    static func applyLanguage() {
+        guard let interface else { return }
+        let code = interface.lowercased().hasPrefix("ru") ? "ru" : "en"
+        UserDefaults.standard.set([code], forKey: "AppleLanguages")
+    }
+
     /// `-seedSamples` — fills an empty store with a few realistic rows.
     static var seedSamples: Bool { contains("-seedSamples") }
     /// `-tab history|contexts|profile|translate`
     static var tab: String? { value(after: "-tab") }
+    /// `-document privacy|terms` — opens a legal document straight away.
+    static var document: String? { value(after: "-document") }
+    /// `-sheet changelog` — pushes the changelog straight away.
+    static var sheet: String? { value(after: "-sheet") }
 
     private static func contains(_ flag: String) -> Bool {
         #if DEBUG
@@ -49,7 +64,7 @@ extension DemoFlags {
     @MainActor
     static func apply(to preferences: Preferences) {
         // A screenshot or a UI check must not rewrite the person's own settings.
-        guard appearance != nil || interface != nil || accent != nil else { return }
+        guard appearance != nil || accent != nil else { return }
         preferences.disablePersistence()
 
         switch appearance?.lowercased() {
@@ -59,11 +74,6 @@ extension DemoFlags {
         default: break
         }
 
-        switch interface?.lowercased() {
-        case "ru", "russian": preferences.interfaceLanguage = .russian
-        case "en", "english": preferences.interfaceLanguage = .english
-        default: break
-        }
 
         if let accent, let preset = Preferences.Accent(rawValue: accent.lowercased()) {
             preferences.choose(preset)
