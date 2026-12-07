@@ -5,27 +5,37 @@ import 'app_colors.dart';
 class AppTheme {
   static const double buttonRadius = 22.0;
 
-  static ThemeData get lightTheme => _build(
+  /// Builds the theme around a chosen accent.
+  ///
+  /// The accent must feed `ColorScheme.primary`: every system control,
+  /// including the native tab bar through the window tint, reads that role.
+  /// Hard-coding the accent here is why the selection pill stayed blue while
+  /// the rest of the app changed colour.
+  static ThemeData lightTheme([Color accent = AppColors.primaryBlue]) => _build(
         brightness: Brightness.light,
         scaffold: AppColors.lightBackground,
         cardColor: Colors.white,
-        scheme: const ColorScheme.light(
-          primary: AppColors.primaryBlue,
+        scheme: ColorScheme.light(
+          primary: accent,
           secondary: AppColors.primaryIndigo,
           surface: Colors.white,
           onSurface: AppColors.lightTextPrimary,
+          error: AppColors.danger,
+          onError: Colors.white,
         ),
       );
 
-  static ThemeData get darkTheme => _build(
+  static ThemeData darkTheme([Color accent = AppColors.primaryBlue]) => _build(
         brightness: Brightness.dark,
         scaffold: AppColors.darkBackground,
         cardColor: AppColors.darkSystemGray6,
-        scheme: const ColorScheme.dark(
-          primary: AppColors.primaryBlue,
+        scheme: ColorScheme.dark(
+          primary: accent,
           secondary: AppColors.primaryIndigo,
           surface: AppColors.darkSystemGray6,
           onSurface: AppColors.darkTextPrimary,
+          error: AppColors.danger,
+          onError: Colors.white,
         ),
       );
 
@@ -43,7 +53,10 @@ class AppTheme {
         isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final divider = AppColors.separator(isDark);
 
-    final baseText = ThemeData(brightness: brightness).textTheme;
+    final baseText = ThemeData(
+      brightness: brightness,
+      fontFamily: 'MedeoSans',
+    ).textTheme;
     final textTheme = baseText.copyWith(
       titleLarge: baseText.titleLarge?.copyWith(
         fontWeight: FontWeight.w700,
@@ -214,6 +227,8 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.fill(isDark),
+        // Applied unless a field overrides it; bare fields set their own zero.
+        isDense: false,
         hintStyle: TextStyle(color: isDark ? Colors.white38 : Colors.black38),
         labelStyle: TextStyle(color: textSecondary),
         contentPadding:

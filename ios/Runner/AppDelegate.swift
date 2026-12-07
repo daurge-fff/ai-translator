@@ -12,5 +12,10 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // Registers the native Liquid Glass tab bar. Doing it here keeps the plugin
+    // in the runner target, so no separate pod or package is needed.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "GlassTabBarPlugin") {
+      GlassTabBarPlugin.register(with: registrar)
+    }
   }
 }
