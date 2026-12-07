@@ -120,6 +120,7 @@ private struct EditorRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
         if view.text != text { view.text = text }
         view.font = font
         view.textColor = textColor
@@ -145,7 +146,10 @@ private struct EditorRepresentable: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        private let parent: EditorRepresentable
+        /// Refreshed on every update. A coordinator that keeps the struct it was
+        /// created with calls stale closures, so a focus change made after the
+        /// first render would report to a copy that no longer exists.
+        var parent: EditorRepresentable
 
         init(_ parent: EditorRepresentable) { self.parent = parent }
 
@@ -186,6 +190,7 @@ private struct EditorRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
         guard let textView = scroll.documentView as? NSTextView else { return }
         if textView.string != text { textView.string = text }
         textView.font = font
@@ -202,7 +207,7 @@ private struct EditorRepresentable: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
-        private let parent: EditorRepresentable
+        var parent: EditorRepresentable
 
         init(_ parent: EditorRepresentable) { self.parent = parent }
 

@@ -36,15 +36,22 @@ struct TranslateScreen: View {
 
     private var strings: Strings { model.strings }
 
-    /// Dismisses the keyboard wherever the focus happens to be. The text view is
-    /// a `UITextView`, so `resignFirstResponder` is the reliable call; the
-    /// `FocusState` alone does not reach into it.
+    /// Dismisses the keyboard and the caret wherever the focus happens to be.
+    ///
+    /// The editor is a `UITextView`/`NSTextView`, so `FocusState` cannot reach
+    /// into it: on iOS the responder chain is the reliable route, and on the Mac
+    /// the window has to be told to give up its first responder. Without the
+    /// macOS branch tapping the page did nothing at all, which is why the caret
+    /// stayed in the field.
     private func hideKeyboard() {
         #if os(iOS)
         UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
         )
+        #elseif os(macOS)
+        NSApp.keyWindow?.makeFirstResponder(nil)
         #endif
+        isEditing = false
     }
 
     private enum LanguageSide: String, Identifiable {
@@ -107,12 +114,14 @@ struct TranslateScreen: View {
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
         .scrollBounceBehavior(.basedOnSize)
         .background {
-            // A background tap ends editing. `simultaneousGesture` keeps links,
-            // buttons and the text view itself working.
-            Color.clear
+            // A tap on the page ends editing. The shape has to be filled enough
+            // to take hits on macOS, where `Color.clear` in a background is
+            // ignored by the hit test.
+            Rectangle()
+                .fill(Color.black.opacity(0.001))
                 .contentShape(.rect)
                 .onTapGesture { hideKeyboard() }
         }
@@ -267,7 +276,11 @@ struct TranslateScreen: View {
                 .padding(.top, 6)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, minHeight: hasResult || isTranslating ? 0 : 300, alignment: .topLeading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: sourceText.isEmpty && !isEditing ? 300 : 0,
+            alignment: .topLeading
+        )
         .background {
             RoundedRectangle(cornerRadius: 22)
                 .fill(.thinMaterial)
@@ -281,6 +294,7 @@ struct TranslateScreen: View {
         }
         .animation(.snappy(duration: 0.25), value: isEditing)
         .animation(.snappy(duration: 0.25), value: hasResult)
+        .animation(.snappy(duration: 0.25), value: sourceText.isEmpty)
     }
 
     private var composerControls: some View {
