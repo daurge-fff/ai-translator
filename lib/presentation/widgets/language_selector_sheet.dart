@@ -7,6 +7,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/theme/flag_cache.dart';
 import '../../core/theme/tokens.dart';
 import '../../providers/theme_provider.dart';
+import 'sheet_surface.dart';
 
 /// Language picker, presented from the bottom edge.
 ///
@@ -18,11 +19,16 @@ class LanguageSelectorSheet extends ConsumerStatefulWidget {
   final bool isTarget;
   final ValueChanged<LanguageItem> onSelected;
 
+  /// Provided by [showCupertinoSheet] so the sheet can be dragged closed from
+  /// the list inside it.
+  final ScrollController? scrollController;
+
   const LanguageSelectorSheet({
     super.key,
     required this.currentLanguage,
     this.isTarget = false,
     required this.onSelected,
+    this.scrollController,
   });
 
   static Future<void> show(
@@ -31,21 +37,17 @@ class LanguageSelectorSheet extends ConsumerStatefulWidget {
     bool isTarget,
     ValueChanged<LanguageItem> onSelected,
   ) {
-    return showModalBottomSheet<void>(
+    // The system sheet: on iOS it scales the page behind, adds the grabber and
+    // hands the drag-to-dismiss gesture to the platform. A Material bottom
+    // sheet looks foreign next to a native tab bar.
+    return showCupertinoSheet<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(Tokens.radiusSheet),
-        ),
-      ),
-      builder: (_) => LanguageSelectorSheet(
+      topGap: 0.06,
+      scrollableBuilder: (context, scrollController) => LanguageSelectorSheet(
         currentLanguage: currentLanguage,
         isTarget: isTarget,
         onSelected: onSelected,
+        scrollController: scrollController,
       ),
     );
   }
@@ -78,15 +80,14 @@ class _LanguageSelectorSheetState extends ConsumerState<LanguageSelectorSheet> {
         ? available.toList()
         : available.where((lang) => lang.matches(_query)).toList();
 
-    return FractionallySizedBox(
-      heightFactor: 0.88,
+    return SheetSurface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(
               Tokens.pageInset(context),
-              0,
+              Tokens.s2,
               Tokens.pageInset(context),
               Tokens.s3,
             ),
@@ -109,6 +110,7 @@ class _LanguageSelectorSheetState extends ConsumerState<LanguageSelectorSheet> {
           const SizedBox(height: Tokens.s2),
           Expanded(
             child: ListView.builder(
+              controller: widget.scrollController,
               // Virtualised: 119 rows never all exist at once, and each flag is
               // only requested when its row is built.
               padding: EdgeInsets.only(

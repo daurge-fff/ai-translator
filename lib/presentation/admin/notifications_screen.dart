@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../widgets/sheet_surface.dart';
+import '../../core/theme/tokens.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/liquid_glass.dart';
 import '../../data/remote/notification_service.dart';
 import '../../providers/admin_provider.dart';
 import '../../providers/auth_provider.dart';
@@ -57,21 +58,24 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
       ...adminState.bans.where((b) => b.type == 'user').map((b) => b.value),
     }.toList();
 
-    showGlassDialog<void>(
-      context,
-      title: Row(children: [
-        const Icon(CupertinoIcons.bell_fill, color: AppColors.primaryBlue, size: 20),
-        const SizedBox(width: 8),
-        Expanded(child: Text(context.l.sendNotification)),
-      ]),
-      content: StatefulBuilder(
+    showCupertinoSheet<void>(
+      context: context,
+      scrollableBuilder: (context, scrollController) => SheetSurface(
+        child: StatefulBuilder(
         builder: (context, setInner) {
           final isDark = Theme.of(context).brightness == Brightness.dark;
+          final sheetInset = MediaQuery.of(context).size.width > 600 ? 32.0 : 20.0;
           return SingleChildScrollView(
+            controller: scrollController,
+            padding: EdgeInsets.fromLTRB(sheetInset, 0, sheetInset, 32),
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  context.l.sendNotification,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 20),
                 // Target selector
                 Row(
                   children: [
@@ -201,22 +205,16 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                     contentPadding: const EdgeInsets.all(12),
                   ),
                 ),
-              ],
-            ),
-          );
-        },
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(context.l.cancel),
-        ),
-        GlassButton(
-          primary: true,
-          color: AppColors.primaryBlue,
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          onPressed: () async {
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: () async {
             if (titleController.text.isNotEmpty && bodyController.text.isNotEmpty) {
               final user = ref.read(authProvider);
               _service.setToken(user.idToken.isNotEmpty ? user.idToken : null);
@@ -241,9 +239,24 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
               }
             }
           },
-          child: Text(context.l.notificationSend, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white)),
+                    child: Text(context.l.notificationSend),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(context.l.cancel),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
         ),
-      ],
+      ),
     );
   }
 
@@ -343,9 +356,12 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                         separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (context, i) {
                           final notif = _notifications[i];
-                          return LiquidGlassPanel(
+                          return Container(
                             padding: const EdgeInsets.all(14),
-                            borderRadius: 16,
+                            decoration: BoxDecoration(
+                              color: Tokens.surfaceRaised(context),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [

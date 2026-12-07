@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../widgets/sheet_surface.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/liquid_glass.dart';
 import '../../providers/admin_provider.dart';
 import '../../providers/theme_provider.dart';
+import 'ban_sheet.dart';
 import 'notifications_screen.dart';
 
 class AdminScreen extends ConsumerStatefulWidget {
@@ -45,34 +46,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   void _showIncidentDetail(BuildContext context, SecurityIncident inc) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    showModalBottomSheet(
+    // The same system sheet as everywhere else: grabber, scaled background,
+    // drag to dismiss, and the platform's own material.
+    showCupertinoSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
-        child: ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-            child: Container(
-              height: MediaQuery.of(context).size.height * 0.6,
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-              decoration: BoxDecoration(
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(36)),
-                color: isDark
-                    ? const Color(0xFF161622).withValues(alpha: 0.90)
-                    : Colors.white.withValues(alpha: 0.90),
-                border: Border.all(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.15)
-                      : Colors.white.withValues(alpha: 0.60),
-                  width: 1.2,
-                ),
-              ),
-              child: SingleChildScrollView(
-                child: Column(
+      scrollableBuilder: (context, scrollController) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: SingleChildScrollView(
+          controller: scrollController,
+          child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Center(
@@ -119,9 +101,6 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                     ),
                   ],
                 ),
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -150,312 +129,16 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   }
 
   void _showBanDialog(BuildContext context, {SecurityIncident? fromIncident}) {
-    String banType = 'user';
-    final reasonController = TextEditingController();
-    final warningController = TextEditingController();
-    final banValueController = TextEditingController(text: fromIncident?.user ?? '');
-    String banValue = fromIncident?.user ?? '';
-    double banDurationDays = 0; // 0 = permanent
-    final suggestions = {
-      ...ref.read(adminProvider).incidents.map((i) => i.user),
-      ...ref.read(adminProvider).bans.map((b) => b.value),
-    }.where((e) => e.isNotEmpty).toList();
+    final adminState = ref.read(adminProvider);
+    final knownEmails = <String>{
+      ...adminState.incidents.map((i) => i.user).where((e) => e.contains('@')),
+      ...adminState.bans.where((b) => b.type == 'user').map((b) => b.value),
+    }.toList();
 
-    final presets = [
-      context.l.banPresetPrompt,
-      context.l.banPresetInjections,
-      context.l.banPresetAbuse,
-      context.l.banPresetScraping,
-    ];
-
-    showGlassDialog<void>(
+    BanSheet.show(
       context,
-      title: Row(children: [
-        const Icon(CupertinoIcons.hand_raised_fill, color: AppColors.danger, size: 20),
-        const SizedBox(width: 8),
-        Flexible(child: Text(context.l.banDialogTitle)),
-      ]),
-      content: StatefulBuilder(
-        builder: (context, setInner) {
-          return SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _banTypeChip('user', 'User', CupertinoIcons.person,
-                        banType, setInner, (v) {
-                      banType = v;
-                      if (fromIncident != null) banValue = fromIncident.user;
-                    }),
-                    const SizedBox(width: 8),
-                    _banTypeChip('device', 'Device',
-                        CupertinoIcons.device_phone_portrait, banType, setInner,
-                        (v) {
-                      banType = v;
-                      if (fromIncident != null) {
-                        banValue = fromIncident.deviceId;
-                      }
-                    }),
-                    const SizedBox(width: 8),
-                    _banTypeChip('ip', 'IP', CupertinoIcons.wifi, banType,
-                        setInner, (v) {
-                      banType = v;
-                      if (fromIncident != null) banValue = fromIncident.ip;
-                    }),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Autocomplete<String>(
-                  initialValue: TextEditingValue(text: banValue),
-                  optionsBuilder: (textEditingValue) {
-                    if (banType != 'user') {
-                      return const Iterable<String>.empty();
-                    }
-                    if (textEditingValue.text.isEmpty) {
-                      return suggestions;
-                    }
-                    final q = textEditingValue.text.toLowerCase();
-                    return suggestions.where(
-                        (u) => u.toLowerCase().contains(q));
-                  },
-                  onSelected: (selection) {
-                    setInner(() {
-                      banValue = selection;
-                      banValueController.text = selection;
-                    });
-                  },
-                  fieldViewBuilder:
-                      (context, controller, focusNode, onFieldSubmitted) {
-                    return TextField(
-                      controller: controller,
-                      focusNode: focusNode,
-                      onChanged: (v) => banValue = v,
-                      decoration: InputDecoration(
-                        labelText: banType == 'user'
-                            ? context.l.emailLabel
-                            : banType == 'device'
-                                ? context.l.deviceIdLabel
-                                : context.l.ipField,
-                        prefixIcon: banType == 'user'
-                            ? const Icon(CupertinoIcons.person_crop_circle,
-                                size: 18)
-                            : null,
-                        suffixIcon: controller.text.isNotEmpty
-                            ? GestureDetector(
-                                onTap: () {
-                                  controller.clear();
-                                  setInner(() => banValue = '');
-                                },
-                                child: const Icon(
-                                    CupertinoIcons.xmark_circle_fill,
-                                    size: 18,
-                                    color: Colors.grey),
-                              )
-                            : null,
-                      ),
-                    );
-                  },
-                  optionsViewBuilder: (context, onSelected, options) {
-                    return _SuggestionList(
-                      options: options.toList(),
-                      onSelect: (v) => onSelected(v),
-                    );
-                  },
-                ),
-                const SizedBox(height: 16),
-                Text(context.l.reasonLabel,
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: presets.map((p) {
-                    final sel = reasonController.text == p;
-                    return GestureDetector(
-                      onTap: () => setInner(() => reasonController.text = p),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: sel
-                              ? AppColors.danger.withValues(alpha: 0.15)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                              color: sel
-                                  ? AppColors.danger
-                                  : AppColors.separator(
-                                      Theme.of(context).brightness ==
-                                          Brightness.dark)),
-                        ),
-                        child: Text(p,
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: sel
-                                    ? AppColors.danger
-                                    : AppColors.lightTextSecondary)),
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: reasonController,
-                  maxLines: 2,
-                  decoration: InputDecoration(hintText: context.l.customReasonHint),
-                ),
-                const SizedBox(height: 16),
-
-                // Warning message (optional)
-                Text(context.l.banWarningLabel,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: warningController,
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    hintText: context.l.banWarningHint,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    contentPadding: const EdgeInsets.all(12),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Ban duration
-                Text(context.l.banDuration,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    _durationChip(context.l.banDuration1Hour, 0.04, banDurationDays, setInner, (v) => banDurationDays = v),
-                    _durationChip(context.l.banDuration24Hours, 1, banDurationDays, setInner, (v) => banDurationDays = v),
-                    _durationChip(context.l.banDuration7Days, 7, banDurationDays, setInner, (v) => banDurationDays = v),
-                    _durationChip(context.l.banDuration30Days, 30, banDurationDays, setInner, (v) => banDurationDays = v),
-                    _durationChip(context.l.banPermanent, 0, banDurationDays, setInner, (v) => banDurationDays = v),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(context.l.cancel),
-        ),
-        GlassButton(
-          primary: true,
-          color: AppColors.danger,
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          onPressed: () async {
-            if (banValue.isNotEmpty && reasonController.text.isNotEmpty) {
-              // Calculate expiration
-              String? expiration;
-              if (banDurationDays > 0) {
-                expiration = DateTime.now().add(Duration(days: banDurationDays.toInt())).toIso8601String();
-              } else if (banDurationDays == 0.04) {
-                // 1 hour
-                expiration = DateTime.now().add(const Duration(hours: 1)).toIso8601String();
-              }
-              // 0 = permanent (no expiration)
-
-              final l = context.l;
-              final messenger = ScaffoldMessenger.of(context);
-              final navigator = Navigator.of(context);
-              final ok = await ref.read(adminProvider.notifier).addBan(
-                banValue,
-                banType,
-                reasonController.text,
-                warningMessage: warningController.text,
-                expiresAt: expiration,
-              );
-              final errorMsg = ok ? '${l.blocked}$banValue' : ref.read(adminProvider).error ?? l.serverUnavailable;
-              navigator.pop();
-              messenger.showSnackBar(
-                SnackBar(
-                  content: Text(errorMsg),
-                  backgroundColor: AppColors.danger,
-                ),
-              );
-            }
-          },
-          child: Text(
-            context.l.block,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _banTypeChip(String value, String label, IconData icon, String current,
-      StateSetter setInner, ValueChanged<String> onSelected) {
-    final sel = current == value;
-    final brightness = Theme.of(context).brightness;
-    final isDark = brightness == Brightness.dark;
-    return GestureDetector(
-      onTap: () => setInner(() => onSelected(value)),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: sel
-              ? AppColors.primaryBlue.withValues(alpha: 0.15)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-              color: sel ? AppColors.primaryBlue : AppColors.separator(isDark)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon,
-                size: 14, color: sel ? AppColors.primaryBlue : Colors.grey),
-            const SizedBox(width: 4),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
-                    color: sel ? AppColors.primaryBlue : Colors.grey)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _durationChip(String label, double value, double current,
-      StateSetter setInner, ValueChanged<double> onSelected) {
-    final sel = current == value;
-    final brightness = Theme.of(context).brightness;
-    final isDark = brightness == Brightness.dark;
-    return GestureDetector(
-      onTap: () => setInner(() => onSelected(value)),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: sel
-              ? AppColors.warning.withValues(alpha: 0.15)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-              color: sel ? AppColors.warning : AppColors.separator(isDark)),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 11,
-                fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
-                color: sel ? AppColors.warning : Colors.grey)),
-      ),
+      fromIncident: fromIncident,
+      suggestions: knownEmails,
     );
   }
 
@@ -476,10 +159,8 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
             child: Row(
               children: [
                 Expanded(
-                  child: LiquidGlassPill(
-                    isSelected: _tabController.index == 0,
+                  child: _PlainChip(isSelected: _tabController.index == 0,
                     onTap: () => _tabController.animateTo(0),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Center(
                       child: Text(
                         '${context.l.alerts} (${adminState.incidents.length})',
@@ -496,10 +177,8 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: LiquidGlassPill(
-                    isSelected: _tabController.index == 1,
+                  child: _PlainChip(isSelected: _tabController.index == 1,
                     onTap: () => _tabController.animateTo(1),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Center(
                       child: Text(
                         '${context.l.bans} (${adminState.bans.length})',
@@ -539,9 +218,8 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            GlassIconButton(
+            _PlainIconButton(
               icon: CupertinoIcons.back,
-              buttonSize: 40,
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 12),
@@ -573,23 +251,20 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                 ],
               ),
             ),
-            GlassIconButton(
+            _PlainIconButton(
               icon: CupertinoIcons.hand_raised,
-              buttonSize: 40,
               color: AppColors.danger,
               onPressed: () => _showBanDialog(context),
             ),
             const SizedBox(width: 6),
-            GlassIconButton(
+            _PlainIconButton(
               icon: CupertinoIcons.bell,
-              buttonSize: 40,
               color: AppColors.primaryBlue,
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationsScreen())),
+              onPressed: () => Navigator.push(context, CupertinoPageRoute(builder: (_) => const NotificationsScreen())),
             ),
             const SizedBox(width: 6),
-            GlassIconButton(
+            _PlainIconButton(
               icon: CupertinoIcons.refresh,
-              buttonSize: 40,
               color: accent,
               onPressed: () => ref.read(adminProvider.notifier).refreshAll(),
             ),
@@ -634,9 +309,10 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
 
         return GestureDetector(
           onTap: () => _showIncidentDetail(context, inc),
-          child: LiquidGlassPanel(
-            padding: const EdgeInsets.all(14),
-            borderRadius: 20,
+          child: Container(
+                    decoration: BoxDecoration(color: Theme.of(context).cardColor, borderRadius: BorderRadius.circular(20)),
+                    padding: const EdgeInsets.all(16),
+                    
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -768,9 +444,10 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                 ? CupertinoIcons.device_phone_portrait
                 : CupertinoIcons.wifi;
 
-        return LiquidGlassPanel(
-          padding: const EdgeInsets.all(14),
-          borderRadius: 20,
+        return Container(
+                    decoration: BoxDecoration(color: Theme.of(context).cardColor, borderRadius: BorderRadius.circular(20)),
+                    padding: const EdgeInsets.all(16),
+                    
           child: Row(
             children: [
               Container(
@@ -832,92 +509,63 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   }
 }
 
-class _SuggestionList extends StatelessWidget {
-  final List<String> options;
-  final ValueChanged<String> onSelect;
 
-  const _SuggestionList({required this.options, required this.onSelect});
+
+/// A flat icon button for admin toolbars. Replaces the former glass variant:
+/// in a settings-density screen a tinted square behind every icon is noise.
+class _PlainIconButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final double size;
+  final Color? color;
+
+  const _PlainIconButton({
+    required this.icon,
+    this.onPressed,
+    this.size = 20,
+    this.color,
+  });
 
   @override
   Widget build(BuildContext context) {
-    if (options.isEmpty) return const SizedBox.shrink();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return IconButton(
+      onPressed: onPressed,
+      icon: Icon(icon, size: size),
+      color: color ?? Theme.of(context).colorScheme.primary,
+      style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+    );
+  }
+}
 
-    return Align(
-      alignment: Alignment.topLeft,
-      child: Material(
-        color: Colors.transparent,
-        child: Container(
-          margin: const EdgeInsets.only(top: 4),
-          constraints: const BoxConstraints(maxHeight: 180, maxWidth: 360),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            color: isDark
-                ? const Color(0xFF1A1A24).withValues(alpha: 0.96)
-                : Colors.white.withValues(alpha: 0.96),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : Colors.white.withValues(alpha: 0.55),
-              width: 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.10),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
+/// A selectable chip: outlined at rest, tinted when selected.
+class _PlainChip extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool isSelected;
+
+  const _PlainChip({
+    required this.child,
+    this.onTap,
+    this.isSelected = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: isSelected ? accent.withValues(alpha: 0.14) : null,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? accent.withValues(alpha: 0.5) : Colors.grey.shade600.withValues(alpha: 0.4),
           ),
-          child: ListView.separated(
-            shrinkWrap: true,
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            itemCount: options.length,
-            separatorBuilder: (_, __) => Divider(
-              height: 1,
-              indent: 14,
-              endIndent: 14,
-              color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06),
-            ),
-            itemBuilder: (context, index) {
-              final option = options[index];
-              return InkWell(
-                onTap: () => onSelect(option),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
-                  child: Row(
-                    children: [
-                      Icon(
-                        option.contains('@')
-                            ? CupertinoIcons.person_crop_circle
-                            : CupertinoIcons.antenna_radiowaves_left_right,
-                        size: 16,
-                        color: isDark ? Colors.white38 : Colors.black38,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          option,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: isDark
-                                ? AppColors.darkTextPrimary
-                                : AppColors.lightTextPrimary,
-                          ),
-                        ),
-                      ),
-                      const Icon(CupertinoIcons.arrow_left,
-                          size: 14, color: AppColors.primaryBlue),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
+        ),
+        child: DefaultTextStyle.merge(
+          style: TextStyle(color: isSelected ? accent : null),
+          child: child,
         ),
       ),
     );

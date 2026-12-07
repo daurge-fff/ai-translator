@@ -1,28 +1,30 @@
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/app_strings.dart';
-import '../../core/theme/app_colors.dart';
-import '../../core/theme/liquid_glass.dart';
+import '../../core/theme/tokens.dart';
 import '../../providers/contexts_provider.dart';
-import '../../providers/theme_provider.dart';
+import '../widgets/sheet_surface.dart';
 
 class ContextEditorSheet extends ConsumerStatefulWidget {
   final ContextTemplateModel? existingItem;
+  final ScrollController? scrollController;
 
   const ContextEditorSheet({
     super.key,
     this.existingItem,
+    this.scrollController,
   });
 
   static void show(BuildContext context, {ContextTemplateModel? existingItem}) {
-    showModalBottomSheet(
+    showCupertinoSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => ContextEditorSheet(existingItem: existingItem),
+      topGap: 0.06,
+      scrollableBuilder: (context, scrollController) => ContextEditorSheet(
+        existingItem: existingItem,
+        scrollController: scrollController,
+      ),
     );
   }
 
@@ -50,151 +52,84 @@ class _ContextEditorSheetState extends ConsumerState<ContextEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final themeState = ref.watch(themeProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final opacity = themeState.glassOpacity;
+    final theme = Theme.of(context);
+    final inset = Tokens.pageInset(context);
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-          child: Container(
-            height: MediaQuery.of(context).size.height * 0.75,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
-              color: isDark
-                  ? const Color(0xFF161622).withValues(alpha: opacity)
-                  : Colors.white.withValues(alpha: opacity),
-              border: Border.all(
-                color: isDark ? Colors.white.withValues(alpha: 0.15) : Colors.white.withValues(alpha: 0.60),
-                width: 1.2,
+    return SheetSurface(
+      child: SingleChildScrollView(
+          controller: widget.scrollController,
+          padding: EdgeInsets.fromLTRB(inset, Tokens.s2, inset, Tokens.s5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.existingItem == null
+                    ? context.l.newContextTemplate
+                    : context.l.editContextTemplate,
+                style: theme.textTheme.headlineSmall,
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Sheet Handle
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.white30 : Colors.black26,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                // Title
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      widget.existingItem == null
-                          ? context.l.newContextTemplate
-                          : context.l.editContextTemplate,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 24, color: Colors.grey),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-
-                // Title Field Card
-                Text(
-                  context.l.templateNameLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                    letterSpacing: 1.0,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _titleController,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  decoration: InputDecoration(
-                    hintText: context.l.templateNameHint,
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                // Context Area Card
-                Text(
-                  context.l.templateDescLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                    letterSpacing: 1.0,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _textController,
-                    expands: true,
-                    maxLines: null,
-                    minLines: null,
-                    maxLength: 500,
-                    style: const TextStyle(fontSize: 15, height: 1.4),
-                    decoration: InputDecoration(
-                      hintText: context.l.templateDescHint,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                // Save Pill Button
-                GlassButton(
-                  primary: true,
-                  width: double.infinity,
-                  height: 54,
+              const SizedBox(height: Tokens.s4),
+              Text(
+                context.l.templateNameLabel,
+                style: theme.textTheme.labelLarge,
+              ),
+              const SizedBox(height: Tokens.s2),
+              TextField(
+                controller: _titleController,
+                textCapitalization: TextCapitalization.sentences,
+                style: theme.textTheme.bodyLarge,
+                decoration: InputDecoration(hintText: context.l.templateNameHint),
+              ),
+              const SizedBox(height: Tokens.s5),
+              Text(
+                context.l.templateDescLabel,
+                style: theme.textTheme.labelLarge,
+              ),
+              const SizedBox(height: Tokens.s2),
+              TextField(
+                controller: _textController,
+                minLines: 4,
+                maxLines: 8,
+                maxLength: 500,
+                textCapitalization: TextCapitalization.sentences,
+                style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+                decoration: InputDecoration(hintText: context.l.templateDescHint),
+              ),
+              const SizedBox(height: Tokens.s3),
+              SizedBox(
+                height: 50,
+                child: FilledButton(
                   onPressed: () {
-                    if (_titleController.text.isNotEmpty &&
-                        _textController.text.isNotEmpty) {
-                      final notifier = ref.read(contextsProvider.notifier);
-                      if (widget.existingItem != null &&
-                          widget.existingItem!.id != null) {
-                        notifier.updateTemplate(
-                          widget.existingItem!.id!,
-                          _titleController.text,
-                          _textController.text,
-                        );
-                      } else {
-                        notifier.addTemplate(
-                          _titleController.text,
-                          _textController.text,
-                        );
-                      }
-                      Navigator.pop(context);
+                    if (_titleController.text.trim().isEmpty ||
+                        _textController.text.trim().isEmpty) {
+                      return;
                     }
+                    final notifier = ref.read(contextsProvider.notifier);
+                    if (widget.existingItem?.id != null) {
+                      notifier.updateTemplate(
+                        widget.existingItem!.id!,
+                        _titleController.text,
+                        _textController.text,
+                      );
+                    } else {
+                      notifier.addTemplate(
+                        _titleController.text,
+                        _textController.text,
+                      );
+                    }
+                    Navigator.pop(context);
                   },
-                  child: Text(
-                    context.l.saveTemplate,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                  style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.circular(Tokens.radiusControl),
                     ),
                   ),
+                  child: Text(context.l.saveTemplate),
                 ),
-                const SizedBox(height: 12),
-              ],
-            ),
+              ),
+            ],
           ),
-        ),
       ),
     );
   }
