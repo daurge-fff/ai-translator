@@ -30,6 +30,8 @@ enum DemoFlags {
 
     /// `-prefill` — text placed in the translator at launch.
     static var prefill: String? { value(after: "-prefill") }
+    /// `-signedOut` — shows the sign-in screen without touching the keychain.
+    static var signedOut: Bool { contains("-signedOut") }
     /// `-seedSamples` — fills an empty store with a few realistic rows.
     static var seedSamples: Bool { contains("-seedSamples") }
     /// `-tab history|contexts|profile|translate`

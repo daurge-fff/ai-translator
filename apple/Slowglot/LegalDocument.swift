@@ -27,6 +27,16 @@ enum LegalDocument: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The URL the consent paragraph links to. It is never loaded — the app
+    /// intercepts it and opens the document sheet — but it has to be a URL for
+    /// the text to be a link.
+    var link: String {
+        switch self {
+        case .privacy: "https://vitiaz.dev/privacy.html"
+        case .terms: "https://vitiaz.dev/terms.html"
+        }
+    }
+
     var tint: Color {
         switch self {
         case .privacy: .blue

@@ -3,9 +3,13 @@ import SlowglotKit
 
 /// The sign-in gate.
 ///
-/// A short hero, one system button, the consent line and nothing else. The
-/// background is the accent colour in a very low opacity wash, which is enough
-/// to feel designed without drawing a card or a gradient mesh by hand.
+/// The layout is deliberately plain: the mark, one sentence about what the app
+/// does, one button, and the consent line. Nothing is decorated, because a
+/// first screen has one job — say what this is and offer the only way in.
+///
+/// The background is the page colour with one soft wash of the accent behind the
+/// mark. It used to be a strong radial gradient, which made the button
+/// disappear into its own tint on a bright accent.
 struct SignInView: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
@@ -21,13 +25,21 @@ struct SignInView: View {
             background
 
             VStack(spacing: 0) {
-                Spacer(minLength: 24)
-                hero
-                Spacer(minLength: 24)
+                Spacer(minLength: 32)
+
+                header
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: appeared ? 0 : 10)
+
+                Spacer(minLength: 40)
+
                 actions
-                Spacer(minLength: 24)
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: appeared ? 0 : 14)
+
+                Spacer(minLength: 28)
             }
-            .frame(maxWidth: 380)
+            .frame(maxWidth: 360)
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -45,42 +57,40 @@ struct SignInView: View {
             Text(error ?? "")
         }
         .onAppear {
-            withAnimation(.smooth(duration: 0.6)) { appeared = true }
+            withAnimation(.smooth(duration: 0.5)) { appeared = true }
         }
     }
 
-    /// Two soft washes of the tint, which the system renders as a solid colour
-    /// with the app's own shadow-free depth. No image, no blur.
+    // MARK: Background
+
     private var background: some View {
         ZStack {
             Color.slowglotCanvas
+            // One wash, light enough that a filled button still stands out.
             RadialGradient(
-                colors: [preferences.tint.opacity(0.22), .clear],
-                center: .init(x: 0.5, y: 0.18),
-                startRadius: 10,
-                endRadius: 420
-            )
-            RadialGradient(
-                colors: [preferences.tint.opacity(0.10), .clear],
-                center: .init(x: 0.2, y: 0.95),
-                startRadius: 10,
-                endRadius: 380
+                colors: [preferences.tint.opacity(0.07), .clear],
+                center: .init(x: 0.5, y: 0.26),
+                startRadius: 8,
+                endRadius: 340
             )
         }
         .ignoresSafeArea()
     }
 
-    private var hero: some View {
-        VStack(spacing: 14) {
+    // MARK: Header
+
+    private var header: some View {
+        VStack(spacing: 18) {
             Image(systemName: "character.bubble.fill")
-                .font(.system(size: 60))
+                .font(.system(size: 52))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(preferences.tint)
                 .accessibilityHidden(true)
 
             VStack(spacing: 8) {
                 Text(strings.signInTitle)
-                    .font(.largeTitle.bold())
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+
                 Text(strings.signInSubtitle)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -88,77 +98,78 @@ struct SignInView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .offset(y: appeared ? 0 : 8)
-        .opacity(appeared ? 1 : 0)
     }
 
+    // MARK: Actions
+
     private var actions: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 16) {
             Button {
                 Task {
                     error = await model.auth.signIn()
                     if error == nil { await model.didSignIn() }
                 }
             } label: {
-                HStack(spacing: 9) {
+                HStack(spacing: 10) {
                     if model.auth.isSigningIn {
-                        ProgressView().controlSize(.small)
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
                     } else {
-                        Image(systemName: "g.circle.fill")
+                        // A white plate behind the mark: it is the one element on
+                        // the button that must stay legible on every accent.
+                        GoogleMark(size: 18)
+                            .padding(3)
+                            .background(.white, in: .circle)
                     }
+
                     Text(strings.signInWithGoogle)
                         .fontWeight(.semibold)
+                        .foregroundStyle(.white)
                 }
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 2)
             }
             .buttonStyle(.glassProminent)
+            .tint(preferences.tint)
             .controlSize(.large)
             .disabled(model.auth.isSigningIn || !AuthSession.isAvailable)
 
-            // The consent line the stores and the law both expect, with the two
-            // documents one tap away.
             consentLine
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .offset(y: appeared ? 0 : 12)
-        .opacity(appeared ? 1 : 0)
     }
 
+    /// The consent paragraph. The two documents are real markdown links inside
+    /// the sentence, so they wrap with the text and are tappable in place.
     private var consentLine: some View {
-        var text = Text(strings.consentPrefix)
-        text = text + Text(strings.consentTerms).bold().underline()
-        text = text + Text(strings.consentAnd)
-        text = text + Text(strings.consentPrivacy).bold().underline()
-        text = text + Text(strings.consentSuffix)
-
-        return text
+        Text(consentMarkdown)
+            .tint(.accentColor)
             .environment(\.openURL, OpenURLAction { url in
-                // The links are not real URLs: they open the document sheets.
                 switch url.absoluteString {
-                case "slowglot://terms": document = .terms
-                case "slowglot://privacy": document = .privacy
-                default: break
+                case LegalDocument.terms.link: document = .terms
+                case LegalDocument.privacy.link: document = .privacy
+                default: return .systemAction
                 }
                 return .handled
             })
-            .overlay(alignment: .bottom) {
-                // Invisible tappable areas over the two bold fragments, so the
-                // consent line stays one wrapping paragraph.
-                HStack(spacing: 6) {
-                    Button(strings.consentTerms) { document = .terms }
-                        .buttonStyle(.borderless)
-                    Button(strings.consentPrivacy) { document = .privacy }
-                        .buttonStyle(.borderless)
-                }
-                .font(.footnote.weight(.semibold))
-                .opacity(0.001)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                EmptyView()
-            }
+    }
+
+    private var consentMarkdown: AttributedString {
+        let terms = "[**\(strings.consentTerms)**](\(LegalDocument.terms.link))"
+        let privacy = "[**\(strings.consentPrivacy)**](\(LegalDocument.privacy.link))"
+        let raw = strings.consentPrefix + terms + strings.consentAnd + privacy + strings.consentSuffix
+
+        if let attributed = try? AttributedString(
+            markdown: raw,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return attributed
+        }
+        return AttributedString(raw.replacingOccurrences(of: "**", with: ""))
     }
 }
 

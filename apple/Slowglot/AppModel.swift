@@ -81,6 +81,11 @@ final class AppModel {
         // `-demoSession` (scheme argument or `open --args -demoSession`) skips
         // Google so the UI can be worked on offline. Release builds have no
         // such path.
+        if DemoFlags.signedOut {
+            auth.forceSignedOut()
+            return
+        }
+
         if DemoFlags.demoSession {
             isDemoSession = true
             auth.enterDemoSession()

@@ -209,6 +209,12 @@ public final class AuthSession {
     /// Opens a session with a fixed profile and no token. Used for laying out
     /// screens and for UI tests, which cannot drive Google's browser flow. It is
     /// compiled out of release builds.
+    /// Shows the sign-in screen without clearing the keychain, so the screen can
+    /// be looked at without signing the real account out.
+    public func forceSignedOut() {
+        state = .signedOut
+    }
+
     public func enterDemoSession(email: String = "germangpt3@gmail.com", name: String = "German Vitiaz") {
         let profile = UserProfile(email: email, displayName: name)
         state = .signedIn(profile)

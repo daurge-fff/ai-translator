@@ -82,6 +82,8 @@ final class Preferences {
         static let customAccent = "pref.accent.custom"
         static let autoTranslate = "pref.translate.auto"
         static let haptics = "pref.haptics"
+        static let sourceLang = "pref.lang.source"
+        static let targetLang = "pref.lang.target"
     }
 
     var appearance: Appearance {
@@ -118,6 +120,16 @@ final class Preferences {
 
     private let defaults = UserDefaults.standard
 
+    /// The language pair, kept between launches. Stored as codes so a renamed
+    /// catalogue entry cannot break the saved choice.
+    var sourceLangCode: String? {
+        didSet { write(sourceLangCode ?? "", forKey: Key.sourceLang) }
+    }
+
+    var targetLangCode: String? {
+        didSet { write(targetLangCode ?? "", forKey: Key.targetLang) }
+    }
+
     /// When false, changes stay in memory. Screenshot runs use it so forcing a
     /// theme or an accent does not overwrite what the person chose.
     private var persists = true
@@ -132,6 +144,8 @@ final class Preferences {
         self.customAccent = custom ?? .blue
         self.autoTranslate = defaults.object(forKey: Key.autoTranslate) as? Bool ?? true
         self.haptics = defaults.object(forKey: Key.haptics) as? Bool ?? true
+        self.sourceLangCode = defaults.string(forKey: Key.sourceLang).flatMap { $0.isEmpty ? nil : $0 }
+        self.targetLangCode = defaults.string(forKey: Key.targetLang).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Stores a value, unless the run asked for a scratch configuration.

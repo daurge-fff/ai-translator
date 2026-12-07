@@ -115,7 +115,7 @@ struct TranslateScreen: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.immediately)
-        .scrollBounceBehavior(.basedOnSize)
+        .scrollBounceBehavior(.always)
         .background {
             // A tap on the page ends editing. The shape has to be filled enough
             // to take hits on macOS, where `Color.clear` in a background is
@@ -126,6 +126,12 @@ struct TranslateScreen: View {
                 .onTapGesture { hideKeyboard() }
         }
         .background { canvas }
+        .simultaneousGesture(
+            // A tap anywhere on the page dismisses. The gesture is simultaneous so
+            // buttons still fire; when the tap lands in the editor the caret comes
+            // back on the next pass, which is the behaviour a user expects.
+            TapGesture().onEnded { hideKeyboard() }
+        )
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationTitle(strings.translate)
         #if os(iOS)
@@ -156,6 +162,8 @@ struct TranslateScreen: View {
         }
         .onAppear(perform: applyDefaults)
         .onChange(of: model.handoff?.id) { _, _ in restoreHandoff() }
+        .onChange(of: sourceLang) { _, _ in rememberPair() }
+        .onChange(of: targetLang) { _, _ in rememberPair() }
         .onChange(of: model.pendingContext) { _, new in
             if let new, !new.isEmpty {
                 situation = new
@@ -524,12 +532,28 @@ struct TranslateScreen: View {
             sourceText = prefill
         }
         #endif
-        if sourceLang.isAuto && targetLang.isAuto {
-            let pair = model.defaultPair
-            sourceLang = pair.source
-            targetLang = pair.target
+
+        // A handoff from history carries its own pair and wins.
+        if model.handoff == nil {
+            if let savedSource = preferences.sourceLangCode.flatMap(Language.named),
+               let savedTarget = preferences.targetLangCode.flatMap(Language.named) {
+                sourceLang = savedSource
+                targetLang = savedTarget
+            } else {
+                let pair = model.defaultPair
+                sourceLang = pair.source
+                targetLang = pair.target
+            }
         }
         restoreHandoff()
+    }
+
+    /// Remembers the pair the moment it changes, so a relaunch opens on the same
+    /// two languages. The debounce is untouched: this only stores codes.
+    private func rememberPair() {
+        guard !sourceLang.isAuto || !targetLang.isAuto else { return }
+        preferences.sourceLangCode = sourceLang.code
+        preferences.targetLangCode = targetLang.code
     }
 
     private func swapLanguages() {
