@@ -5,9 +5,9 @@
 
 pub mod auth;
 pub mod config;
-pub mod provider;
 pub mod error;
 pub mod injection;
+pub mod provider;
 pub mod ratelimit;
 pub mod routes;
 pub mod store;
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    http::HeaderValue,
+    http::{header, HeaderName, HeaderValue, Method},
     middleware,
     routing::{delete, get, post},
     Router,
@@ -109,10 +109,33 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+/// CORS for the Flutter client and the admin web surface.
+///
+/// tower-http panics on `allow_headers(Any)` combined with
+/// `allow_credentials(true)`, and a panic at startup means a restart loop with
+/// an opaque exit code. The lists are explicit so the configuration is valid by
+/// construction and still covers every header the client sends.
 fn cors_layer(config: &Config) -> CorsLayer {
-    let common = CorsLayer::new().allow_methods(Any).allow_headers(Any);
+    let common = CorsLayer::new()
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::ORIGIN,
+            HeaderName::from_static("x-device-id"),
+        ]);
 
     if config.allowed_origins.is_empty() {
+        // No allowlist configured: reflect any origin, but without credentials,
+        // because `Any` origin plus credentials is a security hole.
         return common.allow_origin(Any);
     }
 

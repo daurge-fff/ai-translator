@@ -108,10 +108,7 @@ mod tests {
     fn api_url_has_no_double_slash() {
         let base = "https://api-cdn.deploy.com/api/v1/";
         let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-        assert_eq!(
-            url,
-            "https://api-cdn.deploy.com/api/v1/chat/completions"
-        );
+        assert_eq!(url, "https://api-cdn.deploy.com/api/v1/chat/completions");
     }
 
     #[test]

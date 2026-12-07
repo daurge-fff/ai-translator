@@ -524,9 +524,14 @@ impl Store {
             .try_collect()
             .await?;
 
-        let notifications: Vec<Notification> = mongo
+        // Notifications and incidents are written with their id in `_key`,
+        // not in `id`. Reading them straight into the struct failed the whole
+        // load with `missing field 'id'`, which meant bans never came back
+        // after a restart. Read documents and map `_key` into `id`, skipping
+        // anything unreadable instead of failing the entire restore.
+        let notification_docs: Vec<Document> = mongo
             .db
-            .collection::<Notification>("notifications")
+            .collection::<Document>("notifications")
             .find(doc! {})
             .sort(doc! { "createdAt": -1 })
             .limit(MAX_NOTIFICATIONS as i64)
@@ -534,15 +539,51 @@ impl Store {
             .try_collect()
             .await?;
 
-        let incidents: Vec<Incident> = mongo
+        let notifications: Vec<Notification> = notification_docs
+            .into_iter()
+            .filter_map(|mut document| {
+                if !document.contains_key("id") {
+                    if let Some(key) = document.remove("_key") {
+                        document.insert("id", key);
+                    }
+                }
+                match mongodb::bson::from_document::<Notification>(document) {
+                    Ok(value) => Some(value),
+                    Err(err) => {
+                        tracing::warn!("store: skipping unreadable notification: {err}");
+                        None
+                    }
+                }
+            })
+            .collect();
+
+        let incident_docs: Vec<Document> = mongo
             .db
-            .collection::<Incident>("incidents")
+            .collection::<Document>("incidents")
             .find(doc! {})
             .sort(doc! { "timestamp": -1 })
             .limit(MAX_INCIDENTS as i64)
             .await?
             .try_collect()
             .await?;
+
+        let incidents: Vec<Incident> = incident_docs
+            .into_iter()
+            .filter_map(|mut document| {
+                if !document.contains_key("id") {
+                    if let Some(key) = document.remove("_key") {
+                        document.insert("id", key);
+                    }
+                }
+                match mongodb::bson::from_document::<Incident>(document) {
+                    Ok(value) => Some(value),
+                    Err(err) => {
+                        tracing::warn!("store: skipping unreadable incident: {err}");
+                        None
+                    }
+                }
+            })
+            .collect();
 
         let mut inner = self.inner.write().await;
         for ban in bans {

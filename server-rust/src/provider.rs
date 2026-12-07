@@ -120,7 +120,9 @@ pub async fn translate(
 
     let payload = ChatPayload {
         model: config.model.clone(),
-        response_format: ResponseFormat { kind: "json_object" },
+        response_format: ResponseFormat {
+            kind: "json_object",
+        },
         temperature: 0.3,
         max_completion_tokens: TRANSLATE_MAX_TOKENS,
         reasoning_effort: config.reasoning_effort,
@@ -143,8 +145,7 @@ pub async fn translate(
         ],
     };
 
-    let content =
-        call_provider(http, config, api_key, &payload, TRANSLATE_TIMEOUT_SECS).await?;
+    let content = call_provider(http, config, api_key, &payload, TRANSLATE_TIMEOUT_SECS).await?;
 
     let parsed: Value = serde_json::from_str(&content)
         .map_err(|_| ApiError::internal("model returned malformed JSON"))?;
@@ -238,8 +239,8 @@ async fn call_provider(
         let body = response.text().await.unwrap_or_default();
 
         if !status.is_success() {
-            let message = extract_error_message(&body)
-                .unwrap_or_else(|| format!("provider HTTP {status}"));
+            let message =
+                extract_error_message(&body).unwrap_or_else(|| format!("provider HTTP {status}"));
             tracing::error!("provider HTTP {status}: {body}");
             if status.is_server_error() && attempt < MAX_ATTEMPTS {
                 last_error = message;
