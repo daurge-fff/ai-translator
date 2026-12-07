@@ -1,0 +1,232 @@
+import Foundation
+
+/// Thin async wrapper over the Contextual Translator API.
+///
+/// One actor, one `URLSession`. Every request carries `x-device-id`, and
+/// `Authorization: Bearer <Google ID token>` when a token is present. Errors map
+/// to ``APIError`` so a view never has to know about status codes.
+public actor APIClient {
+    public static let productionBaseURL = URL(string: "https://translator.clearn.top")!
+
+    private let baseURL: URL
+    private let session: URLSession
+    private var idToken: String?
+    private var deviceID: String
+
+    /// Called once when a request answers 401. The app uses it to renew the
+    /// Google token and replay, so a stale hour-old token is invisible.
+    private var onUnauthorized: (@Sendable () async -> String?)?
+
+    private let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .useDefaultKeys
+        return decoder
+    }()
+
+    private let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .useDefaultKeys
+        return encoder
+    }()
+
+    public init(
+        baseURL: URL = APIClient.productionBaseURL,
+        deviceID: String = Keychain.shared.deviceID(),
+        session: URLSession = .shared
+    ) {
+        self.baseURL = baseURL
+        self.deviceID = deviceID
+        self.session = session
+    }
+
+    // MARK: Session
+
+    public func setIDToken(_ token: String?) {
+        idToken = token
+    }
+
+    public var hasToken: Bool { idToken != nil }
+
+    public func setUnauthorizedHandler(_ handler: (@Sendable () async -> String?)?) {
+        onUnauthorized = handler
+    }
+
+    // MARK: Transport
+
+    private func request<Response: Decodable>(
+        _ method: String,
+        _ path: String,
+        body: (any Encodable)? = nil,
+        query: [URLQueryItem] = [],
+        retryingAfterRefresh: Bool = true
+    ) async throws -> Response {
+        let data = try await send(method, path, body: body, query: query, retryingAfterRefresh: retryingAfterRefresh)
+        do {
+            return try decoder.decode(Response.self, from: data)
+        } catch {
+            throw APIError.decoding(error.localizedDescription)
+        }
+    }
+
+    @discardableResult
+    private func send(
+        _ method: String,
+        _ path: String,
+        body: (any Encodable)? = nil,
+        query: [URLQueryItem] = [],
+        retryingAfterRefresh: Bool = true
+    ) async throws -> Data {
+        var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { components.queryItems = query }
+
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue(deviceID, forHTTPHeaderField: "x-device-id")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let idToken { request.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization") }
+
+        if let body {
+            do {
+                request.httpBody = try encoder.encode(AnyEncodable(body))
+            } catch {
+                throw APIError.decoding("Could not encode the request: \(error.localizedDescription)")
+            }
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw APIError.transport((error as? URLError)?.localizedDescription ?? error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("The response was not HTTP.")
+        }
+
+        switch http.statusCode {
+        case 200..<300:
+            return data
+
+        case 401:
+            // A token that expired while the app was open is the common case:
+            // renew once and replay before telling the user to sign in.
+            if retryingAfterRefresh, let refresh = onUnauthorized, let fresh = await refresh() {
+                idToken = fresh
+                return try await send(method, path, body: body, query: query, retryingAfterRefresh: false)
+            }
+            throw APIError.unauthorized(decodeError(data)?.error)
+
+        case 403:
+            let body = decodeError(data)
+            if body?.reason != nil || body?.warningMessage != nil {
+                throw APIError.banned(BanStatus(
+                    banned: true,
+                    reason: body?.reason,
+                    warningMessage: body?.warningMessage,
+                    expiresAt: body?.expiresAt
+                ))
+            }
+            throw APIError.server(status: 403, message: body?.error ?? "Access denied.")
+
+        default:
+            throw APIError.server(status: http.statusCode, message: decodeError(data)?.error ?? "")
+        }
+    }
+
+    private func decodeError(_ data: Data) -> ErrorBody? {
+        try? decoder.decode(ErrorBody.self, from: data)
+    }
+
+    // MARK: Endpoints
+
+    public func config() async throws -> AppConfig {
+        try await request("GET", "/api/config")
+    }
+
+    public func translate(_ payload: TranslateRequest) async throws -> TranslationResult {
+        try await request("POST", "/api/translate", body: payload)
+    }
+
+    public func banStatus() async throws -> BanStatus {
+        try await request("GET", "/api/ban/status")
+    }
+
+    public func notifications() async throws -> [AppNotification] {
+        let envelope: NotificationsEnvelope = try await request("GET", "/api/notifications")
+        return envelope.notifications.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func markNotificationRead(_ id: String) async throws {
+        _ = try await send("POST", "/api/notifications/\(id)/read")
+    }
+
+    // MARK: Admin
+
+    public func incidents() async throws -> [Incident] {
+        let envelope: IncidentEnvelope = try await request("GET", "/api/admin/incidents")
+        return envelope.incidents
+    }
+
+    public func accessControl() async throws -> [Ban] {
+        let data = try await send("GET", "/api/admin/access-control")
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw APIError.decoding("access-control is not an object")
+        }
+        var bans: [Ban] = []
+        for (key, kind) in [("bannedUsers", "user"), ("bannedDevices", "device"), ("bannedIPs", "ip")] {
+            guard let map = object[key] as? [String: Any] else { continue }
+            for (value, raw) in map {
+                guard
+                    let entry = raw as? [String: Any],
+                    let encoded = try? JSONSerialization.data(withJSONObject: entry.merged(with: ["value": value, "type": kind])),
+                    let ban = try? decoder.decode(Ban.self, from: encoded)
+                else { continue }
+                bans.append(ban)
+            }
+        }
+        return bans.sorted { $0.bannedAt > $1.bannedAt }
+    }
+
+    public func addBan(_ ban: BanRequest) async throws {
+        _ = try await send("POST", "/api/admin/bans", body: ban)
+    }
+
+    public func removeBan(value: String, type: String) async throws {
+        let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
+        _ = try await send("DELETE", "/api/admin/bans/\(type)/\(encoded)")
+    }
+
+    // MARK: Health
+
+    /// Nil when the host is unreachable; otherwise the reported status string.
+    public func health() async -> String? {
+        struct Health: Decodable { let status: String }
+        let answer: Health? = try? await request("GET", "/api/health", retryingAfterRefresh: false)
+        return answer?.status
+    }
+}
+
+// MARK: - Helpers
+
+/// Erases the concrete type so `send` can accept any `Encodable`.
+private struct AnyEncodable: Encodable {
+    private let encodeIt: (Encoder) throws -> Void
+
+    init(_ wrapped: any Encodable) {
+        encodeIt = { try wrapped.encode(to: $0) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try encodeIt(encoder)
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    func merged(with other: [String: Any]) -> [String: Any] {
+        merging(other) { _, new in new }
+    }
+}

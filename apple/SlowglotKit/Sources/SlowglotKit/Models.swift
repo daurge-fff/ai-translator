@@ -1,0 +1,262 @@
+import Foundation
+
+// MARK: - Config
+
+/// `GET /api/config` — the presets the server ships with.
+public struct AppConfig: Codable, Hashable, Sendable {
+    public struct Preset: Codable, Hashable, Sendable, Identifiable {
+        public let id: String
+        public let title: String
+        public let context: String
+
+        public init(id: String, title: String, context: String) {
+            self.id = id
+            self.title = title
+            self.context = context
+        }
+    }
+
+    public let version: String?
+    public let defaultTemperature: Double?
+    public let maxTokens: Int?
+    public let presetContexts: [Preset]
+    public let reduceTransparencySupported: Bool?
+
+    public init(
+        version: String? = nil,
+        defaultTemperature: Double? = nil,
+        maxTokens: Int? = nil,
+        presetContexts: [Preset] = [],
+        reduceTransparencySupported: Bool? = nil
+    ) {
+        self.version = version
+        self.defaultTemperature = defaultTemperature
+        self.maxTokens = maxTokens
+        self.presetContexts = presetContexts
+        self.reduceTransparencySupported = reduceTransparencySupported
+    }
+}
+
+// MARK: - Translate
+
+public struct TranslateRequest: Codable, Hashable, Sendable {
+    public var sourceText: String
+    public var sourceLang: String
+    public var targetLang: String
+    public var userContext: String
+    public var regionalVariant: String
+
+    public init(
+        sourceText: String,
+        sourceLang: String,
+        targetLang: String,
+        userContext: String = "",
+        regionalVariant: String = ""
+    ) {
+        self.sourceText = sourceText
+        self.sourceLang = sourceLang
+        self.targetLang = targetLang
+        self.userContext = userContext
+        self.regionalVariant = regionalVariant
+    }
+}
+
+/// `POST /api/translate` result. The server echoes the request back, which lets
+/// a saved history row be reopened without asking again.
+public struct TranslationResult: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { "\(timestamp)-\(sourceText.hashValue)" }
+
+    public let translation: String
+    public let sourceText: String
+    public let sourceLang: String
+    public let targetLang: String
+    public let contextUsed: String
+    public let timestamp: String
+
+    public init(
+        translation: String,
+        sourceText: String,
+        sourceLang: String,
+        targetLang: String,
+        contextUsed: String = "",
+        timestamp: String = ""
+    ) {
+        self.translation = translation
+        self.sourceText = sourceText
+        self.sourceLang = sourceLang
+        self.targetLang = targetLang
+        self.contextUsed = contextUsed
+        self.timestamp = timestamp
+    }
+}
+
+// MARK: - Ban
+
+/// `GET /api/ban/status`. A ban blocks translation (403) but not the rest of
+/// the app, so the UI treats it as a banner rather than a wall.
+public struct BanStatus: Codable, Hashable, Sendable {
+    public let banned: Bool
+    public let reason: String?
+    public let warningMessage: String?
+    public let expiresAt: String?
+
+    public init(banned: Bool = false, reason: String? = nil, warningMessage: String? = nil, expiresAt: String? = nil) {
+        self.banned = banned
+        self.reason = reason
+        self.warningMessage = warningMessage
+        self.expiresAt = expiresAt
+    }
+
+    public static let clear = BanStatus()
+
+    public var expiresAtDate: Date? {
+        guard let expiresAt, !expiresAt.isEmpty else { return nil }
+        return ISODate.parse(expiresAt)
+    }
+
+    /// `true` when the ban has no end date.
+    public var isPermanent: Bool { expiresAt?.isEmpty ?? true }
+}
+
+// MARK: - Notifications
+
+public struct AppNotification: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let body: String
+    public let createdAt: String
+    public let isRead: Bool
+
+    public init(id: String, title: String, body: String, createdAt: String = "", isRead: Bool = false) {
+        self.id = id
+        self.title = title
+        self.body = body
+        self.createdAt = createdAt
+        self.isRead = isRead
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, body, createdAt, isRead
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        isRead = try c.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+    }
+
+    public var createdDate: Date? {
+        ISODate.parse(createdAt)
+    }
+}
+
+public struct NotificationsEnvelope: Codable, Sendable {
+    public let notifications: [AppNotification]
+}
+
+// MARK: - Admin
+
+public struct Incident: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let timestamp: String
+    public let user: String
+    public let deviceId: String
+    public let ip: String
+    public let snippet: String
+    public let pattern: String
+    public let severity: String
+
+    public init(
+        id: String, timestamp: String, user: String, deviceId: String,
+        ip: String, snippet: String, pattern: String, severity: String
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.user = user
+        self.deviceId = deviceId
+        self.ip = ip
+        self.snippet = snippet
+        self.pattern = pattern
+        self.severity = severity
+    }
+}
+
+public struct IncidentEnvelope: Codable, Sendable {
+    public let incidents: [Incident]
+}
+
+public struct Ban: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { "\(type)-\(value)" }
+
+    public let value: String
+    public let type: String
+    public let reason: String
+    public let warningMessage: String
+    public let bannedAt: String
+    public let bannedBy: String
+    public let expiresAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case value, type, reason, warningMessage, bannedAt, bannedBy, expiresAt
+    }
+
+    /// Every field but the value is optional on the wire: an old record may
+    /// predate a field, and a ban that cannot be decoded hides a banned user.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        value = try c.decode(String.self, forKey: .value)
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? "user"
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        warningMessage = try c.decodeIfPresent(String.self, forKey: .warningMessage) ?? ""
+        bannedAt = try c.decodeIfPresent(String.self, forKey: .bannedAt) ?? ""
+        bannedBy = try c.decodeIfPresent(String.self, forKey: .bannedBy) ?? ""
+        expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
+    }
+
+    public init(
+        value: String, type: String, reason: String = "", warningMessage: String = "",
+        bannedAt: String = "", bannedBy: String = "", expiresAt: String? = nil
+    ) {
+        self.value = value
+        self.type = type
+        self.reason = reason
+        self.warningMessage = warningMessage
+        self.bannedAt = bannedAt
+        self.bannedBy = bannedBy
+        self.expiresAt = expiresAt
+    }
+}
+
+public struct BanRequest: Codable, Sendable {
+    public let value: String
+    public let type: String
+    public let reason: String
+    public let warningMessage: String
+    public let expiresAt: String?
+
+    public init(value: String, type: String, reason: String, warningMessage: String = "", expiresAt: String? = nil) {
+        self.value = value
+        self.type = type
+        self.reason = reason
+        self.warningMessage = warningMessage
+        self.expiresAt = expiresAt
+    }
+}
+
+// MARK: - Shared parsing
+
+public enum ISODate {
+    /// The backend writes `2026-12-08T10:00:00.000Z`. `ISO8601FormatStyle` is a
+    /// `Sendable` value type, so it is safe to share (unlike `ISO8601DateFormatter`).
+    static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    static let plain = Date.ISO8601FormatStyle()
+
+    /// Accepts both the fractional (server) and the plain (older rows) form.
+    public static func parse(_ value: String) -> Date? {
+        if let date = try? fractional.parse(value) { return date }
+        return try? plain.parse(value)
+    }
+}

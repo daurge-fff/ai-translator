@@ -1,163 +1,55 @@
-<div align="center">
+# Slowglot — Contextual AI Translator
 
-# Contextual AI Translator
+A translator that understands the situation, not just the words. Describe who
+you are writing to and why; a "football" for an American becomes "soccer", and
+the tone fits the reader. It translates — it never chats back.
 
-### Cross-platform translator that understands context — powered by Liquid Glass UI
-
-Translate text for the right audience and situation. The AI understands *who* you're writing to and *why*, so a "football" for an American becomes "soccer", and every message sounds natural. It translates — it never chats back.
-
-![Flutter](https://img.shields.io/badge/Flutter-3.44-02569B?style=for-the-badge&logo=flutter&logoColor=white)
-![Dart](https://img.shields.io/badge/Dart-3.12-0175C2?style=for-the-badge&logo=dart&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-20-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)
-![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen?style=for-the-badge)
-![Platforms](https://img.shields.io/badge/iOS%20%7C%20Android%20%7C%20macOS%20%7C%20Windows%20%7C%20Linux-000000?style=for-the-badge)
-
-</div>
-
----
-
-## ✨ What's inside
-
-**Native iOS 26 Liquid Glass design language** — a floating frosted navigation bar with spring physics, glass panels, adaptive light/dark material, and full Dynamic Island edge-to-edge scrolling.
-
-- 🧠 **Context-aware translation** — describe the situation; the model adapts tone, vocabulary and regional dialect (US / UK / AU / CA).
-- 🌍 **100+ languages** with native names and search.
-- 📝 **Context templates** — save reusable "situations" (colleague, boss, client…) and apply them in one tap.
-- 🕘 **Translation history** stored locally in SQLite (Drift), with instant search.
-- 🔒 **Security-first proxy** — Node.js API with rate limiting, prompt-injection filtering and admin ban/incident tooling.
-- 🪪 **Real Google Sign-In** (OAuth 2.0).
-- 🌗 **Light / Dark / System themes** + 8 accent colors + device theme.
-- 🌐 **Bilingual**: English (default) and Russian.
-
-## 📸 Screenshots
-
-| Login | Translate | Profile |
-|:-----:|:---------:|:-------:|
-| *Pulsing liquid glass hero* | *Contextual translator* | *Theme picker & privacy* |
-
-> Place real screenshots in `docs/screenshots/` and reference them here.
-
-## 🏗️ Architecture
+## Repository
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                         Flutter Client                      │
-│  ┌──────────┐ ┌──────────┐ ┌───────────┐ ┌──────────────┐  │
-│  │ Translate│ │ Contexts │ │  History  │ │   Profile    │  │
-│  └────┬─────┘ └────┬─────┘ └─────┬─────┘ └──────┬───────┘  │
-│       └────────────┴──────┬──────┴──────────────┘          │
-│                  Liquid Glass Navigation Bar                │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │   presentation (screens, widgets, sheets, dialogs)   │  │
-│  │   providers (Riverpod) │ data (Dio, Drift, gSignIn)  │  │
-│  │   core (theme, l10n, constants)                      │  │
-│  └──────────────────────────┬───────────────────────────┘  │
-└─────────────────────────────┼─────────────────────────────┘
-                              │ HTTPS
-┌─────────────────────────────┼─────────────────────────────┐
-│                      Node.js API (Express)                │
-│  rate-limit → auth → injection-filter → deploy.com proxy  │
-│  admin incidents & ban lists (MongoDB / in-memory)        │
-└────────────────────────────────────────────────────────────┘
+ai-translator/
+├── app/            the Flutter client, kept as a reference
+├── apple/          SwiftUI: iOS 26 + macOS 26, one project
+├── android/        Jetpack Compose (not started)
+├── server-rust/    the API — axum, deployed at translator.clearn.top
+├── shared/api-spec OpenAPI contract every client is written against
+└── docs/
 ```
 
-- **Flutter** — cross-platform UI, Riverpod for state, Dio for HTTP, Drift for local DB.
-- **Node.js / Express** — secure proxy to deploy.com; never exposes the model key to clients.
-- **MongoDB** — optional persistence for bans & incidents (graceful in-memory fallback).
+The Flutter client came first and is still runnable, but every platform feature
+needed a Swift bridge, a Dart wrapper and a method channel. The native clients
+replace it: `apple/` is the current one.
 
-## 🛠️ Tech stack
+## Apple client
 
-| Layer | Tools |
-|-------|-------|
-| UI | Flutter, Cupertino, Liquid Glass components |
-| State | Riverpod (StateNotifier) |
-| Local data | Drift (SQLite) |
-| Networking | Dio |
-| Auth | google_sign_in (OAuth 2.0) |
-| Backend | Node.js, Express, express-rate-limit, mongoose |
-| AI | deploy.com — `deepseek-ai/deepseek-v4.1-flash-1017` (via proxy) |
-| L10n | Custom `AppStrings` (EN default / RU) |
+SwiftUI with no bridging layer. Four system tabs, a Settings-shaped profile, a
+translator that debounces as you type, history in SwiftData, and Google sign-in
+tokens in the keychain.
 
-## 📁 Project structure
-
-```
-app/
-├── lib/
-│   ├── core/            # theme, l10n, constants, device
-│   ├── data/            # remote API, local DB
-│   ├── presentation/    # screens, widgets, sheets
-│   └── providers/       # Riverpod state
-├── server/              # Node.js API proxy
-├── mockups/             # interactive HTML prototypes
-└── test/                # widget tests
-```
-
-## ✅ Requirements
-
-- Flutter SDK **3.27+** (developed on 3.44)
-- Dart **3.2+**
-- Xcode + CocoaPods (iOS/macOS)
-- Android SDK Command-line Tools
-- Node.js **20+** (for the server)
-- Docker Desktop *(optional — MongoDB)*
-- Google Cloud OAuth **Client ID** for Android / iOS
-- deploy.com **API key** — stored only in `server/.env`
-
-## 🚀 Getting started
+- [How it is built, and the layout rules](docs/APPLE-CLIENT.md)
+- [Screenshots](apple/shots)
+- [API contract](shared/api-spec/openapi.yaml)
 
 ```bash
-# 1. Install dependencies
-cd app && flutter pub get
-
-# 2. Run the API proxy
-cd server
-cp .env.example .env          # add DEEPSEEK_API_KEY
-npm install
-npm run dev                   # → http://localhost:3000
-
-# 3. Configure Google Sign-In
-#    Full guide (incl. testing mode for unpublished apps):
-#    → docs/GOOGLE_SIGN_IN_SETUP.md
-#    - iOS:    add GoogleService-Info.plist to ios/Runner
-#    - Android: add google-services.json + SHA-1 fingerprint
-
-# 4. Launch the app
-cd app && flutter run
+cd apple
+xcodegen generate
+xcodebuild -project Slowglot.xcodeproj -scheme Slowglot -destination 'platform=macOS' build
 ```
 
-> The API base URL auto-adapts: `10.0.2.2:3000` on the Android emulator,
-> `127.0.0.1:3000` on iOS simulator & desktop.
+## Server
 
-## 🌐 Localization
+`server-rust/` is the deployed API: axum, Google ID token verification against
+Google's JWKS, a prompt-injection filter, bans scoped to an account or a device,
+and notifications. The model provider key lives only there.
 
-| Code | Language | Default |
-|------|----------|---------|
-| `en` | English | ✅ |
-| `ru` | Русский | – |
+## Status
 
-All user-facing strings live in `lib/core/l10n/app_strings.dart`.
-Add a new locale by adding its strings and registering it in `lib/core/l10n/locale_provider.dart` + `main.dart`.
+| Area | State |
+|------|-------|
+| Apple: navigation, profile, history, contexts, translation | working on iPhone and macOS |
+| Apple: tests | 29 (21 package, 8 app) |
+| Android | not started |
+| Windows / Linux | not started |
 
-## 🗺️ Roadmap
-
-- [x] Liquid Glass design system & floating nav bar
-- [x] Context-aware translation + templates
-- [x] Local history with search
-- [x] Real Google Sign-In
-- [x] EN/RU localization
-- [x] Security proxy: rate limiting, injection filter, admin bans
-- [ ] Offline translation cache & queue
-- [ ] Cloud sync of history across devices
-- [ ] More locales (ES, DE, FR)
-- [ ] Widget tests for all screens
-
-## 📜 License
-
-MIT — see [LICENSE](LICENSE) for details.
-
-<div align="center">
-
-**Made with 💙 — Contextual Translator**
-
-</div>
+The Windows and Linux clients are planned as one .NET app; they are not in this
+tree yet.

@@ -1,0 +1,286 @@
+openapi: 3.1.0
+info:
+  title: Slowglot API
+  version: 1.0.0
+  description: |
+    The contract every client is written against. It is a description of the
+    running Rust service in `server-rust/`, not a separate design: the paths,
+    field names and error bodies match `server-rust/src/routes.rs`.
+
+    Authentication is a Google ID token in `Authorization: Bearer <token>`.
+    Every request also carries `x-device-id`, a per-installation identifier the
+    server uses for device-scoped bans and notifications.
+servers:
+  - url: https://translator.clearn.top
+    description: Production
+
+security:
+  - googleIdToken: []
+
+paths:
+  /api/config:
+    get:
+      summary: Presets and model limits
+      responses:
+        "200":
+          description: Configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: string }
+                  defaultTemperature: { type: number }
+                  maxTokens: { type: integer }
+                  presetContexts:
+                    type: array
+                    items: { $ref: "#/components/schemas/PresetContext" }
+                  reduceTransparencySupported: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/translate:
+    post:
+      summary: Translate text for a described situation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TranslateRequest" }
+      responses:
+        "200":
+          description: Translation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Translation" }
+        "400":
+          description: sourceText is empty
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The account or device is banned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+                  reason: { type: string }
+                  warningMessage: { type: string }
+                  expiresAt: { type: string, format: date-time, nullable: true }
+
+  /api/ban/status:
+    get:
+      summary: Whether the caller may translate
+      responses:
+        "200":
+          description: Ban status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  banned: { type: boolean }
+                  reason: { type: string }
+                  warningMessage: { type: string }
+                  expiresAt: { type: string, format: date-time, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/notifications:
+    get:
+      summary: Notifications for this account or device
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notifications:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notification" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/notifications/{id}/read:
+    post:
+      summary: Mark one notification read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+
+  /api/admin/incidents:
+    get:
+      summary: Blocked prompts (admin only)
+      responses:
+        "200":
+          description: Incidents
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  incidents:
+                    type: array
+                    items: { $ref: "#/components/schemas/Incident" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/access-control:
+    get:
+      summary: Ban lists (admin only)
+      responses:
+        "200":
+          description: Bans grouped by kind
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bannedUsers:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/Ban" }
+                  bannedDevices:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/Ban" }
+                  bannedIPs:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/Ban" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/bans:
+    post:
+      summary: Ban an account, device or address (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value, type, reason]
+              properties:
+                value: { type: string }
+                type: { type: string, enum: [user, device, ip] }
+                reason: { type: string }
+                warningMessage: { type: string }
+                expiresAt: { type: string, format: date-time, nullable: true }
+      responses:
+        "200":
+          description: Created
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/bans/{type}/{value}:
+    delete:
+      summary: Lift a ban (admin only)
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: { type: string, enum: [user, device, ip] }
+        - name: value
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Lifted
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+components:
+  securitySchemes:
+    googleIdToken:
+      type: http
+      scheme: bearer
+      description: Google ID token. The server verifies it against Google's JWKS.
+
+  responses:
+    Unauthorized:
+      description: Missing or expired token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Not an administrator
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+
+    PresetContext:
+      type: object
+      required: [id, title, context]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        context: { type: string }
+
+    TranslateRequest:
+      type: object
+      required: [sourceText, sourceLang, targetLang]
+      properties:
+        sourceText: { type: string }
+        sourceLang: { type: string, example: ru }
+        targetLang: { type: string, example: en-US }
+        userContext:
+          type: string
+          description: Who the text is for, the tone, preferred terms.
+        regionalVariant: { type: string, example: US }
+
+    Translation:
+      type: object
+      properties:
+        translation: { type: string }
+        sourceText: { type: string }
+        sourceLang: { type: string }
+        targetLang: { type: string }
+        contextUsed: { type: string }
+        timestamp: { type: string, format: date-time }
+
+    Notification:
+      type: object
+      required: [id, title, body]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        body: { type: string }
+        createdAt: { type: string, format: date-time }
+        isRead: { type: boolean }
+
+    Incident:
+      type: object
+      properties:
+        id: { type: string }
+        timestamp: { type: string, format: date-time }
+        user: { type: string }
+        deviceId: { type: string }
+        ip: { type: string }
+        snippet: { type: string }
+        pattern: { type: string }
+        severity: { type: string }
+
+    Ban:
+      type: object
+      properties:
+        value: { type: string }
+        type: { type: string, enum: [user, device, ip] }
+        reason: { type: string }
+        warningMessage: { type: string }
+        bannedAt: { type: string, format: date-time }
+        bannedBy: { type: string }
+        expiresAt: { type: string, format: date-time, nullable: true }

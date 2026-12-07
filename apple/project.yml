@@ -1,0 +1,84 @@
+name: Slowglot
+options:
+  bundleIdPrefix: top.clearn
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+  developmentLanguage: en
+  groupSortPosition: top
+
+settings:
+  base:
+    # One project, two destinations. Version moves with each round of work so an
+    # installed build is identifiable in Profile → About.
+    MARKETING_VERSION: "4.0.0"
+    CURRENT_PROJECT_VERSION: "2"
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: JY5KS2PKK2
+    DEAD_CODE_STRIPPING: YES
+
+packages:
+  SlowglotKit:
+    path: SlowglotKit
+
+targets:
+  Slowglot:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Slowglot
+    dependencies:
+      - package: SlowglotKit
+        product: SlowglotKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: top.clearn.slowglot
+        PRODUCT_NAME: Slowglot
+        INFOPLIST_FILE: Slowglot/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_PREVIEWS: YES
+        SUPPORTS_MACCATALYST: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # The sandbox is required for the macOS target; iOS ignores it.
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Slowglot/Slowglot.entitlements
+        ENABLE_APP_SANDBOX: YES
+        # GoogleSignIn ships no bitcode and needs no symbol stripping games.
+        OTHER_LDFLAGS: $(inherited)
+        SWIFT_EMIT_LOC_STRINGS: YES
+
+  SlowglotTests:
+    type: bundle.unit-test
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: SlowglotTests
+    dependencies:
+      - target: Slowglot
+      - package: SlowglotKit
+        product: SlowglotKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: top.clearn.slowglot.tests
+        GENERATE_INFOPLIST_FILE: YES
+        # The app bundle is laid out differently on macOS (Contents/MacOS), and
+        # xcodegen's default host path is the iOS shape.
+        TEST_HOST[sdk=macosx*]: $(BUILT_PRODUCTS_DIR)/Slowglot.app/Contents/MacOS/Slowglot
+        TEST_HOST[sdk=iphone*]: $(BUILT_PRODUCTS_DIR)/Slowglot.app/Slowglot
+        BUNDLE_LOADER: $(TEST_HOST)
+
+schemes:
+  Slowglot:
+    build:
+      targets:
+        Slowglot: all
+        SlowglotTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - SlowglotTests
