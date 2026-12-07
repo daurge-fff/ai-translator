@@ -1,22 +1,24 @@
 import SwiftUI
 import SwiftData
+import AVFoundation
 import SlowglotKit
 
 /// The translator.
 ///
-/// Translation is the product, so it gets the whole screen: the source on top and
-/// the answer underneath, or side by side when the window is wide. Language
-/// switching lives in one bar with the swap control between the two sides, and
-/// everything else — paste, copy, share, clear — is in a single row at the
-/// bottom that never covers text.
+/// The shape follows the built-in Translate app: one calm field for what you are
+/// writing, and — once there is something to show — a result card that appears
+/// underneath with its own actions. Nothing is boxed until it has a reason to be:
+/// the input floats on the page, and the card carries the answer so the eye has
+/// somewhere to land.
 ///
-/// The only chrome is system: material bars, glass buttons, a `TextEditor` that
-/// grows, and the platform's own menus for the language lists.
+/// The language pair is a single capsule with the swap control inside it, because
+/// "what goes in, what comes out" is one decision. The action row is glass and
+/// floats above the tab bar, so it never covers text and never costs a row of
+/// pixels when there is nothing to do.
 struct TranslateScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
     @Environment(\.modelContext) private var context
-    @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var sourceText = ""
     @State private var result = ""
@@ -29,13 +31,19 @@ struct TranslateScreen: View {
     @State private var pickingSide: LanguageSide?
     @State private var showingSituation = false
     @State private var copied = false
+    @State private var speaking: Speaking?
+
+    @FocusState private var sourceFocused: Bool
 
     private var strings: Strings { model.strings }
-    private var isWide: Bool { sizeClass == .regular }
 
     private enum LanguageSide: String, Identifiable {
         case source, target
         var id: String { rawValue }
+    }
+
+    private enum Speaking: Equatable {
+        case source, result
     }
 
     /// Everything that changes what the translation should be. `task(id:)` runs
@@ -51,29 +59,54 @@ struct TranslateScreen: View {
         Signature(text: sourceText, source: sourceLang.code, target: targetLang.code, situation: situation)
     }
 
+    private var trimmedSource: String {
+        sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasResult: Bool { !result.isEmpty && errorMessage == nil }
+
     var body: some View {
-        Group {
-            if isWide {
-                HStack(spacing: 0) {
-                    sourcePane
-                    Divider()
-                    resultPane
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                languagePair
+                    .padding(.top, 4)
+
+                composer
+                    .padding(.top, 18)
+
+                if let errorMessage {
+                    errorCard(errorMessage)
+                        .padding(.top, 16)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else if isTranslating && result.isEmpty {
+                    thinkingPlaceholder
+                        .padding(.top, 20)
+                        .transition(.opacity)
+                } else if hasResult {
+                    resultCard
+                        .padding(.top, 18)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .bottom)),
+                            removal: .opacity
+                        ))
                 }
-            } else {
-                VStack(spacing: 0) {
-                    sourcePane
-                    Divider()
-                    resultPane
-                }
+
+                Color.clear.frame(height: 24)
             }
+            .padding(.horizontal, 20)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
         }
-        .background(.background)
-        .safeAreaInset(edge: .top, spacing: 0) { languageBar }
-        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
+        .background { canvas }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationTitle(strings.translate)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
+        .animation(.snappy(duration: 0.28), value: hasResult)
+        .animation(.snappy(duration: 0.28), value: errorMessage)
         .task(id: signature) { await debouncedTranslate() }
         .sheet(item: $pickingSide) { side in
             NavigationStack {
@@ -89,6 +122,12 @@ struct TranslateScreen: View {
                 SituationPickerSheet(selection: $situation, strings: strings)
             }
         }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button(strings.done) { sourceFocused = false }
+            }
+        }
         .onAppear(perform: applyDefaults)
         .onChange(of: model.handoff?.id) { _, _ in restoreHandoff() }
         .onChange(of: model.pendingContext) { _, new in
@@ -97,43 +136,89 @@ struct TranslateScreen: View {
                 model.pendingContext = nil
             }
         }
+        .onDisappear { Speech.stop() }
     }
 
-    // MARK: Language bar
+    // MARK: Canvas
 
-    private var languageBar: some View {
-        HStack(spacing: 10) {
-            languageButton(side: .source, language: sourceLang)
-            swapButton
-            languageButton(side: .target, language: targetLang)
-
-            Spacer(minLength: 8)
-
-            situationButton
+    /// A very soft wash of the accent behind the top of the page. It gives the
+    /// screen depth without drawing a shape: two blurred gradients the system
+    /// renders, no image, no material.
+    private var canvas: some View {
+        ZStack {
+            Color.slowglotCanvas
+            RadialGradient(
+                colors: [preferences.tint.opacity(0.13), .clear],
+                center: .init(x: 0.5, y: -0.1),
+                startRadius: 0,
+                endRadius: 520
+            )
+            // A second wash from the bottom keeps the page from fading to bare
+            // black under the tab bar on a phone.
+            RadialGradient(
+                colors: [preferences.tint.opacity(0.06), .clear],
+                center: .init(x: 0.5, y: 1.1),
+                startRadius: 0,
+                endRadius: 420
+            )
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
+        .ignoresSafeArea()
+    }
+
+    // MARK: Language pair
+
+    private var languagePair: some View {
+        HStack(spacing: 0) {
+            languageButton(side: .source, language: sourceLang)
+                .frame(maxWidth: .infinity)
+
+            Button {
+                swapLanguages()
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.footnote.weight(.semibold))
+                    .frame(width: 36, height: 36)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+            .disabled(sourceLang.isAuto)
+            .accessibilityLabel(strings.swapLanguages)
+
+            languageButton(side: .target, language: targetLang)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 18))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(.separator.opacity(0.5), lineWidth: 0.5)
+        }
     }
 
     private func languageButton(side: LanguageSide, language: Language) -> some View {
         Button {
             pickingSide = side
         } label: {
-            HStack(spacing: 6) {
-                if !language.flag.isEmpty {
-                    Text(language.flag)
+            VStack(spacing: 2) {
+                Text(side == .source ? strings.sourceLanguage : strings.targetLanguage)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    if !language.flag.isEmpty {
+                        Text(language.flag)
+                            .font(.subheadline)
+                    }
+                    Text(language.isAuto && side == .source ? strings.detectLanguage : language.shortName)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                Text(language.isAuto && side == .source ? strings.detectLanguage : language.name)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
         }
-        .buttonStyle(.chrome)
+        .buttonStyle(.plain)
         .accessibilityLabel(
             side == .source
                 ? "\(strings.sourceLanguage): \(language.name)"
@@ -141,188 +226,271 @@ struct TranslateScreen: View {
         )
     }
 
-    /// Between the two languages, where it belongs: one control that swaps the
-    /// pair, not a full-width row that reads as a form field.
-    private var swapButton: some View {
-        Button {
-            let previousSource = sourceLang
-            withAnimation(.snappy) {
-                sourceLang = targetLang
-                targetLang = previousSource.isAuto ? (Language.named("en-US") ?? targetLang) : previousSource
-            }
-            Haptics.selection()
-        } label: {
-            Image(systemName: "arrow.left.arrow.right")
-                .font(.footnote.weight(.semibold))
-                .frame(width: 28, height: 28)
+    // MARK: Composer
+
+    /// The writing area: no frame, no fill, just type on the page, so the words
+    /// are the loudest thing on screen.
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PlainTextEditor(
+                text: $sourceText,
+                font: .title2,
+                prompt: strings.sourcePlaceholder,
+                onFocusChange: { focused in sourceFocused = focused }
+            )
+            .accessibilityLabel(strings.sourcePlaceholder)
+
+            // Pushes the actions to the floor of the panel, so an empty screen
+            // does not look like a label floating in a box.
+            Spacer(minLength: 0)
+
+            composerControls
+                .padding(.top, 6)
         }
-        .buttonStyle(.chrome)
-        .accessibilityLabel(strings.swapLanguages)
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: hasResult || isTranslating ? 0 : 300, alignment: .topLeading)
+        .background {
+            RoundedRectangle(cornerRadius: 22)
+                .fill(.thinMaterial)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 22)
+                .strokeBorder(
+                    sourceFocused ? AnyShapeStyle(.tint.opacity(0.55)) : AnyShapeStyle(.separator.opacity(0.45)),
+                    lineWidth: sourceFocused ? 1.2 : 0.5
+                )
+        }
+        .animation(.snappy(duration: 0.25), value: sourceFocused)
+        .animation(.snappy(duration: 0.25), value: hasResult)
     }
 
-    private var situationButton: some View {
-        Button {
-            showingSituation = true
-        } label: {
-            Image(systemName: situation.isEmpty ? "text.book.closed" : "text.book.closed.fill")
-                .font(.footnote.weight(.semibold))
-                .frame(width: 28, height: 28)
-                .overlay(alignment: .topTrailing) {
-                    if !situation.isEmpty {
-                        Circle().fill(.tint).frame(width: 6, height: 6).offset(x: 2, y: -2)
-                    }
-                }
-        }
-        .buttonStyle(.chrome)
-        .accessibilityLabel(strings.situation)
-    }
-
-    // MARK: Panes
-
-    private var sourcePane: some View {
-        ZStack(alignment: .topLeading) {
-            TextEditor(text: $sourceText)
-                .font(.title3)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                #if os(iOS)
-                .textInputAutocapitalization(.sentences)
-                #endif
-                .accessibilityLabel(strings.sourcePlaceholder)
-
+    private var composerControls: some View {
+        HStack(spacing: 14) {
             if sourceText.isEmpty {
-                Text(strings.sourcePlaceholder)
-                    .font(.title3)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 17)
-                    .padding(.vertical, 16)
-                    .allowsHitTesting(false)
-            }
-
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var resultPane: some View {
-        ZStack(alignment: .topLeading) {
-            ScrollView {
-                if let errorMessage {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                            .font(.callout)
-                        Button(strings.retry) {
-                            Task { await translateNow(force: true) }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 17)
-                    .padding(.vertical, 16)
-                } else if result.isEmpty {
-                    Text(strings.translationPlaceholder)
-                        .font(.title3)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 17)
-                        .padding(.vertical, 16)
-                } else {
-                    Text(result)
-                        .font(.title3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 17)
-                        .padding(.vertical, 16)
+                Button {
+                    pasteFromClipboard()
+                } label: {
+                    Label(strings.pasteAction, systemImage: "doc.on.clipboard")
+                        .font(.footnote.weight(.medium))
                 }
-            }
-            .scrollDismissesKeyboard(.interactively)
-
-            if isTranslating {
-                VStack {
-                    Spacer()
-                    ProgressView()
-                        .controlSize(.regular)
-                        .padding(.bottom, 20)
-                }
-                .frame(maxWidth: .infinity)
-                .allowsHitTesting(false)
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+                .disabled(clipboardIsEmpty)
                 .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary.opacity(0.25))
-        .animation(.default, value: isTranslating)
-    }
+            } else {
+                Text("\(sourceText.count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
 
-    // MARK: Action bar
-
-    private var actionBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                pasteFromClipboard()
-            } label: {
-                Label(strings.pasteAction, systemImage: "doc.on.clipboard")
-            }
-            .disabled(sourceText.isEmpty && clipboardIsEmpty)
-
-            Button(role: .destructive) {
-                withAnimation {
-                    sourceText = ""
-                    result = ""
-                    errorMessage = nil
-                    lastRequest = nil
+                Button {
+                    speak(sourceText, as: sourceLang, .source)
+                } label: {
+                    Image(systemName: speaking == .source ? "speaker.wave.2.fill" : "speaker.wave.2")
+                        .font(.footnote.weight(.medium))
                 }
-            } label: {
-                Label(strings.clearAction, systemImage: "xmark.circle")
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+                .accessibilityLabel("Read the source aloud")
+
+                Button {
+                    withAnimation(.snappy) {
+                        sourceText = ""
+                        result = ""
+                        errorMessage = nil
+                        lastRequest = nil
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(strings.clearAction)
             }
-            .disabled(sourceText.isEmpty && result.isEmpty)
 
             Spacer(minLength: 0)
 
-            if !result.isEmpty {
-                Button {
-                    copyResult()
-                } label: {
-                    Label(copied ? strings.savedToHistory : strings.copyAction,
-                          systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .contentTransition(.symbolEffect(.replace))
+            situationChip
+        }
+    }
+
+    /// The situation as a chip rather than a full-width row: it is a modifier on
+    /// the translation, not a step someone has to take every time.
+    private var situationChip: some View {
+        Button {
+            showingSituation = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: situation.isEmpty ? "text.book.closed" : "text.book.closed.fill")
+                    .font(.caption2)
+                Text(situation.isEmpty ? strings.situation : situation)
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(situation.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                situation.isEmpty ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(.tint.opacity(0.14)),
+                in: .capsule
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.situation)
+    }
+
+    // MARK: Result
+
+    private var thinkingPlaceholder: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(strings.translating)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+    }
+
+    /// The answer on its own material card, with a tint rule on the leading edge
+    /// and the actions underneath — the same shape as the system Translate app,
+    /// built from a system material rather than a drawn rectangle.
+    private var resultCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(result)
+                .font(.title3)
+                .lineSpacing(2)
+                .textSelection(.enabled)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 18) {
+                resultAction(
+                    symbol: speaking == .result ? "speaker.wave.2.fill" : "speaker.wave.2",
+                    label: "Read the translation aloud"
+                ) {
+                    speak(result, as: targetLang, .result)
                 }
-                .labelStyle(.iconOnly)
-                .help(strings.copyAction)
+
+                resultAction(
+                    symbol: copied ? "checkmark" : "doc.on.doc",
+                    label: strings.copyAction
+                ) {
+                    copyResult()
+                }
 
                 ShareLink(item: result) {
                     Image(systemName: "square.and.arrow.up")
+                        .font(.footnote.weight(.medium))
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
                 .accessibilityLabel(strings.shareAction)
-            }
 
-            if !preferences.autoTranslate {
+                Spacer(minLength: 0)
+
+                if isTranslating {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 14)
+        }
+        .background(.thinMaterial, in: .rect(cornerRadius: 20))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(AnyShapeStyle(.tint))
+                .frame(width: 3)
+                .padding(.vertical, 16)
+                .padding(.leading, 1)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(.separator.opacity(0.4), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
+    }
+
+    private func resultAction(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.medium))
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .accessibilityLabel(label)
+    }
+
+    private func errorCard(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label {
+                Text(message)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+            }
+            .font(.footnote)
+            .foregroundStyle(.red)
+
+            HStack(spacing: 10) {
+                Button(strings.retry) {
+                    Task { await translateNow(force: true) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button(strings.copySource) {
+                    copyToClipboard(sourceText)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(.thinMaterial, in: .rect(cornerRadius: 18))
+    }
+
+    // MARK: Bottom bar
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        if !preferences.autoTranslate {
+            VStack(spacing: 0) {
+                Divider().opacity(0.5)
                 Button {
                     Task { await translateNow(force: true) }
                 } label: {
-                    if isTranslating {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(strings.translateAction)
+                    HStack(spacing: 8) {
+                        if isTranslating { ProgressView().controlSize(.small) }
+                        Text(isTranslating ? strings.translating : strings.translateAction)
                             .fontWeight(.semibold)
                     }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTranslating)
+                .controlSize(.large)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .disabled(trimmedSource.isEmpty || isTranslating)
             }
+            .background(.bar)
         }
-        .buttonStyle(.chrome)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
     }
 
     // MARK: Behaviour
 
     private func applyDefaults() {
+        #if DEBUG
+        if let prefill = DemoFlags.prefill, sourceText.isEmpty {
+            sourceText = prefill
+        }
+        #endif
         if sourceLang.isAuto && targetLang.isAuto {
             let pair = model.defaultPair
             sourceLang = pair.source
@@ -331,8 +499,18 @@ struct TranslateScreen: View {
         restoreHandoff()
     }
 
-    /// A history row already has its answer. Showing it costs nothing, and the
-    /// request is recorded as answered so the debounce does not spend again.
+    private func swapLanguages() {
+        let previousSource = sourceLang
+        withAnimation(.snappy) {
+            sourceLang = targetLang
+            targetLang = previousSource.isAuto ? (Language.named("en-US") ?? targetLang) : previousSource
+            // The card now describes the wrong direction, so it goes.
+            result = ""
+            lastRequest = nil
+        }
+        Haptics.selection()
+    }
+
     private func restoreHandoff() {
         guard let handoff = model.handoff else { return }
         sourceText = handoff.sourceText
@@ -359,11 +537,9 @@ struct TranslateScreen: View {
         model.selectedTab = .translate
     }
 
-    /// 800 ms after the last change, and only when the app is set to translate
-    /// while typing. A cancelled `task` is the cancellation: `Task.sleep` throws.
     private func debouncedTranslate() async {
         guard preferences.autoTranslate else { return }
-        guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !trimmedSource.isEmpty else {
             if !result.isEmpty { result = "" }
             errorMessage = nil
             return
@@ -378,7 +554,7 @@ struct TranslateScreen: View {
     }
 
     private func translateNow(force: Bool = false) async {
-        let text = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmedSource
         guard !text.isEmpty else { return }
 
         let request = TranslateRequest(
@@ -389,9 +565,7 @@ struct TranslateScreen: View {
             regionalVariant: targetLang.regionalVariant ?? ""
         )
 
-        // Identical request already answered: nothing to spend.
-        if !force, lastRequest == request, !result.isEmpty { return }
-        if lastRequest == request, !force { return }
+        if !force, lastRequest == request { return }
 
         isTranslating = true
         errorMessage = nil
@@ -400,7 +574,7 @@ struct TranslateScreen: View {
         do {
             let translation = try await model.api.translate(request)
             lastRequest = request
-            withAnimation(.default) { result = translation.translation }
+            withAnimation(.snappy(duration: 0.3)) { result = translation.translation }
             store(translation, request: request)
             if preferences.haptics { Haptics.success() }
         } catch let APIError.banned(status) {
@@ -408,7 +582,6 @@ struct TranslateScreen: View {
             errorMessage = APIError.banned(status).localizedDescription
         } catch let APIError.unauthorized(message) {
             errorMessage = message
-            // A demo session has no account to end; a real one does.
             if !model.isDemoSession {
                 model.auth.signOut()
                 model.didSignOut()
@@ -418,8 +591,6 @@ struct TranslateScreen: View {
         }
     }
 
-    /// One history row per finished translation, written locally first and
-    /// pushed to the account in the background.
     private func store(_ translation: TranslationResult, request: TranslateRequest) {
         let descriptor = FetchDescriptor<TranslationRecord>(
             sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
@@ -450,6 +621,23 @@ struct TranslateScreen: View {
         }
     }
 
+    // MARK: Speech
+
+    /// The system voice. No network, no dependency, and it already speaks 119
+    /// languages — the same catalogue the translator offers.
+    private func speak(_ text: String, as language: Language, _ which: Speaking) {
+        guard !text.isEmpty else { return }
+        if speaking == which {
+            Speech.stop()
+            speaking = nil
+            return
+        }
+        speaking = which
+        Speech.speak(text, locale: language.speechLocale) {
+            if speaking == which { speaking = nil }
+        }
+    }
+
     // MARK: Clipboard
 
     private var clipboardIsEmpty: Bool {
@@ -472,18 +660,22 @@ struct TranslateScreen: View {
     }
 
     private func copyResult() {
-        #if os(iOS)
-        UIPasteboard.general.string = result
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(result, forType: .string)
-        #endif
+        copyToClipboard(result)
         withAnimation { copied = true }
-        Haptics.selection()
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             withAnimation { copied = false }
         }
+    }
+
+    private func copyToClipboard(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+        Haptics.selection()
     }
 }
 
@@ -493,8 +685,57 @@ import UIKit
 import AppKit
 #endif
 
-/// Haptics in one place so the pattern is the same everywhere. No-op where the
-/// platform has no taptic engine.
+/// One voice for the whole app, so two buttons cannot talk over each other.
+///
+/// A delegate is the only reliable way to know when an utterance ended:
+/// `AVSpeechSynthesizer` has no closure API, and polling `isSpeaking` reports
+/// false in the gap before playback starts. The delegate lives as long as the
+/// process, which is what it is: one voice.
+@MainActor
+enum Speech {
+    private static let synthesizer = AVSpeechSynthesizer()
+    private static let delegate = SpeechDelegate()
+
+    static func speak(_ text: String, locale: String, finished: @escaping () -> Void) {
+        synthesizer.stopSpeaking(at: .immediate)
+        delegate.onFinish = finished
+        if synthesizer.delegate !== delegate { synthesizer.delegate = delegate }
+
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: locale)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        // The catalogue has 119 languages; a missing voice still reads, just in
+        // the system default, and the delegate still fires.
+        synthesizer.speak(utterance)
+    }
+
+    static func stop() {
+        synthesizer.stopSpeaking(at: .immediate)
+        delegate.onFinish?()
+        delegate.onFinish = nil
+    }
+}
+
+@MainActor
+private final class SpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
+    var onFinish: (() -> Void)?
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            onFinish?()
+            onFinish = nil
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            onFinish?()
+            onFinish = nil
+        }
+    }
+}
+
+/// Haptics in one place so the pattern is the same everywhere.
 enum Haptics {
     static func success() {
         #if os(iOS)
@@ -505,6 +746,12 @@ enum Haptics {
     static func selection() {
         #if os(iOS)
         UISelectionFeedbackGenerator().selectionChanged()
+        #endif
+    }
+
+    static func warning() {
+        #if os(iOS)
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
         #endif
     }
 }

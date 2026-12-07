@@ -105,6 +105,8 @@ struct Strings: Sendable {
     let clearAction: String
     let pasteAction: String
     let copyAction: String
+    let copied: String
+    let copySource: String
     let shareAction: String
     let swapLanguages: String
     let detectLanguage: String

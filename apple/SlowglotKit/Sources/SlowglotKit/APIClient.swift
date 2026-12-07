@@ -1,4 +1,9 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// Thin async wrapper over the Contextual Translator API.
 ///
@@ -83,6 +88,11 @@ public actor APIClient {
         request.httpMethod = method
         request.timeoutInterval = 30
         request.setValue(deviceID, forHTTPHeaderField: "x-device-id")
+        // Only for triage in the admin list: the device and the build a request
+        // came from. Never used for a decision.
+        for (name, value) in Self.clientHeaders() {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let idToken { request.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization") }
@@ -189,6 +199,14 @@ public actor APIClient {
 
     // MARK: Admin
 
+    public func sendNotification(_ request: NotificationRequest) async throws {
+        _ = try await send("POST", "/api/notifications/send", body: request)
+    }
+
+    public func dismissIncident(id: String) async throws {
+        _ = try await send("POST", "/api/admin/incidents/\(id)/dismiss")
+    }
+
     public func incidents() async throws -> [Incident] {
         let envelope: IncidentEnvelope = try await request("GET", "/api/admin/incidents")
         return envelope.incidents
@@ -224,6 +242,27 @@ public actor APIClient {
     }
 
     // MARK: Health
+
+    /// The client identity sent with every request.
+    nonisolated private static func clientHeaders() -> [(String, String)] {
+        #if os(iOS)
+        let model = UIDevice.current.model
+        let os = UIDevice.current.systemVersion
+        #elseif os(macOS)
+        let model = "Mac"
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        #else
+        let model = "unknown"
+        let os = "unknown"
+        #endif
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return [
+            ("x-device-model", model),
+            ("x-os-version", os),
+            ("x-app-version", build.isEmpty ? version : "\(version)(\(build))"),
+        ]
+    }
 
     /// Nil when the host is unreachable; otherwise the reported status string.
     ///

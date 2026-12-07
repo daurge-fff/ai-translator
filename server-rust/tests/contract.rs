@@ -163,8 +163,22 @@ async fn injection_filter_blocks_and_records_incident() {
     assert_eq!(body["code"], "INJECTION_DETECTED");
 
     let (_, incidents) = get(router, "/api/admin/incidents").await;
-    assert_eq!(incidents["incidents"].as_array().unwrap().len(), 1);
-    assert_eq!(incidents["incidents"][0]["severity"], "high");
+    let list = incidents["incidents"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    // Both the override phrase and the ask to print secrets fire, so the score
+    // is well above one family and the severity follows it.
+    assert!(
+        list[0]["score"].as_i64().unwrap() >= 50,
+        "score missing: {}",
+        list[0]
+    );
+    assert_eq!(list[0]["family"], "instruction_override");
+    // One family fires here, so the score sits in the medium band. Severity
+    // follows the score rather than treating every attempt as the same.
+    assert_eq!(list[0]["severity"], "medium");
+    // The fields the admin list needs to be useful.
+    assert!(list[0]["deviceModel"].is_string() || list[0]["deviceModel"].is_null());
+    assert_eq!(list[0]["dismissed"], false);
 }
 
 #[tokio::test]

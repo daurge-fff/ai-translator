@@ -39,6 +39,92 @@ public struct Language: Identifiable, Hashable, Sendable, Codable {
     /// What the backend should receive in `targetLang`. The paginated picker
     /// shows the same string the API expects, so nothing is translated twice.
     public var apiValue: String { code }
+
+    /// The BCP-47 identifier a system voice expects. `AVSpeechSynthesisVoice`
+    /// understands `ru-RU` but not `en-UK`, and `Auto` has no voice at all.
+    public var speechLocale: String {
+        switch code {
+        case "Auto": return "en-US"
+        // The catalogue uses `en-UK`; the voice catalogue uses `en-GB`.
+        case "en-UK": return "en-GB"
+        default: break
+        }
+        if code.contains("-") { return code }
+        switch code {
+        case "ru": return "ru-RU"
+        case "en": return "en-US"
+        case "de": return "de-DE"
+        case "fr": return "fr-FR"
+        case "es": return "es-ES"
+        case "it": return "it-IT"
+        case "pt": return "pt-PT"
+        case "pt-PT": return "pt-PT"
+        case "zh-CN": return "zh-CN"
+        case "ja": return "ja-JP"
+        case "ko": return "ko-KR"
+        case "ar": return "ar-SA"
+        case "tr": return "tr-TR"
+        case "uk": return "uk-UA"
+        case "pl": return "pl-PL"
+        case "nl": return "nl-NL"
+        case "hi": return "hi-IN"
+        case "he": return "he-IL"
+        case "sv": return "sv-SE"
+        case "da": return "da-DK"
+        case "fi": return "fi-FI"
+        case "no": return "nb-NO"
+        case "cs": return "cs-CZ"
+        case "el": return "el-GR"
+        case "hu": return "hu-HU"
+        case "ro": return "ro-RO"
+        case "bg": return "bg-BG"
+        case "sk": return "sk-SK"
+        case "hr": return "hr-HR"
+        case "sr": return "sr-RS"
+        case "sl": return "sl-SI"
+        case "ca": return "ca-ES"
+        case "th": return "th-TH"
+        case "vi": return "vi-VN"
+        case "id": return "id-ID"
+        case "ms": return "ms-MY"
+        case "fil": return "fil-PH"
+        case "sw": return "sw-KE"
+        case "af": return "af-ZA"
+        case "is": return "is-IS"
+        case "lt": return "lt-LT"
+        case "lv": return "lv-LV"
+        case "et": return "et-EE"
+        case "sq": return "sq-AL"
+        case "mk": return "mk-MK"
+        case "bs": return "bs-BA"
+        case "mt": return "mt-MT"
+        case "lb": return "lb-LU"
+        case "fa": return "fa-IR"
+        case "ur": return "ur-PK"
+        case "bn": return "bn-BD"
+        case "ta": return "ta-IN"
+        case "te": return "te-IN"
+        case "ml": return "ml-IN"
+        case "kn": return "kn-IN"
+        case "gu": return "gu-IN"
+        case "mr": return "mr-IN"
+        case "pa": return "pa-IN"
+        case "am": return "am-ET"
+        case "eu": return "eu-ES"
+        case "gl": return "gl-ES"
+        case "ga": return "ga-IE"
+        case "cy": return "cy-GB"
+        default: return "en-US"
+        }
+    }
+
+    /// A label that fits a control: the native name without its region when the
+    /// region is already obvious, otherwise the English name. "English (United
+    /// States)" does not belong in a capsule next to another language.
+    public var shortName: String {
+        if isAuto { return name }
+        return nativeName.isEmpty ? name : nativeName
+    }
 }
 
 public extension Language {

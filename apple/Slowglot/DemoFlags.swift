@@ -28,6 +28,8 @@ enum DemoFlags {
         UserDefaults.standard.set([code], forKey: "AppleLanguages")
     }
 
+    /// `-prefill` — text placed in the translator at launch.
+    static var prefill: String? { value(after: "-prefill") }
     /// `-seedSamples` — fills an empty store with a few realistic rows.
     static var seedSamples: Bool { contains("-seedSamples") }
     /// `-tab history|contexts|profile|translate`

@@ -204,6 +204,23 @@ public struct NotificationsEnvelope: Codable, Sendable {
     public let notifications: [AppNotification]
 }
 
+/// `POST /api/notifications/send` — an admin message to one account or device.
+/// The recipient sees it in the app on next launch, which is how a warning or a
+/// ban explanation reaches someone without email.
+public struct NotificationRequest: Codable, Sendable {
+    public let title: String
+    public let body: String
+    public let targetEmail: String?
+    public let targetDeviceId: String?
+
+    public init(title: String, body: String, targetEmail: String? = nil, targetDeviceId: String? = nil) {
+        self.title = title
+        self.body = body
+        self.targetEmail = targetEmail
+        self.targetDeviceId = targetDeviceId
+    }
+}
+
 // MARK: - Admin
 
 public struct Incident: Codable, Hashable, Sendable, Identifiable {
@@ -213,12 +230,23 @@ public struct Incident: Codable, Hashable, Sendable, Identifiable {
     public let deviceId: String
     public let ip: String
     public let snippet: String
+    /// Why it was blocked: the family and the pattern that matched.
     public let pattern: String
     public let severity: String
+    /// What the client reported, so an operator can tell a phone from a script.
+    public let deviceModel: String?
+    public let osVersion: String?
+    public let appVersion: String?
+    /// 0–100 from the detector. It explains the severity.
+    public let score: Int?
+    public let family: String?
+    public let dismissed: Bool
 
     public init(
         id: String, timestamp: String, user: String, deviceId: String,
-        ip: String, snippet: String, pattern: String, severity: String
+        ip: String, snippet: String, pattern: String, severity: String,
+        deviceModel: String? = nil, osVersion: String? = nil, appVersion: String? = nil,
+        score: Int? = nil, family: String? = nil, dismissed: Bool = false
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -228,6 +256,37 @@ public struct Incident: Codable, Hashable, Sendable, Identifiable {
         self.snippet = snippet
         self.pattern = pattern
         self.severity = severity
+        self.deviceModel = deviceModel
+        self.osVersion = osVersion
+        self.appVersion = appVersion
+        self.score = score
+        self.family = family
+        self.dismissed = dismissed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, timestamp, user, deviceId, ip, snippet, pattern, severity
+        case deviceModel, osVersion, appVersion, score, family, dismissed
+    }
+
+    /// Old records predate the context fields, so every one of them is optional
+    /// on the wire rather than failing the whole list.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        timestamp = try c.decodeIfPresent(String.self, forKey: .timestamp) ?? ""
+        user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        deviceId = try c.decodeIfPresent(String.self, forKey: .deviceId) ?? ""
+        ip = try c.decodeIfPresent(String.self, forKey: .ip) ?? ""
+        snippet = try c.decodeIfPresent(String.self, forKey: .snippet) ?? ""
+        pattern = try c.decodeIfPresent(String.self, forKey: .pattern) ?? ""
+        severity = try c.decodeIfPresent(String.self, forKey: .severity) ?? "low"
+        deviceModel = try c.decodeIfPresent(String.self, forKey: .deviceModel)
+        osVersion = try c.decodeIfPresent(String.self, forKey: .osVersion)
+        appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion)
+        score = try c.decodeIfPresent(Int.self, forKey: .score)
+        family = try c.decodeIfPresent(String.self, forKey: .family)
+        dismissed = try c.decodeIfPresent(Bool.self, forKey: .dismissed) ?? false
     }
 }
 

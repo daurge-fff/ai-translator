@@ -228,6 +228,16 @@ pub async fn admin_incidents(
     Ok(Json(json!({ "incidents": incidents })))
 }
 
+pub async fn admin_dismiss_incident(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(Some(&user))?;
+    let found = state.store.dismiss_incident(&id).await;
+    Ok(Json(json!({ "success": true, "found": found })))
+}
+
 pub async fn admin_access_control(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<User>,

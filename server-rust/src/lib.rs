@@ -72,6 +72,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/history/{id}", delete(routes::history_delete))
         .route("/admin/incidents", get(routes::admin_incidents))
+        .route(
+            "/admin/incidents/{id}/dismiss",
+            post(routes::admin_dismiss_incident),
+        )
         .route("/admin/access-control", get(routes::admin_access_control))
         .route("/admin/bans", post(routes::admin_add_ban))
         .route(

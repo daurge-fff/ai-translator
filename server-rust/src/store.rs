@@ -101,8 +101,25 @@ pub struct Incident {
     pub device_id: String,
     pub ip: String,
     pub snippet: String,
+    /// Why it was blocked: the family and the pattern that matched.
     pub pattern: String,
     pub severity: String,
+    /// Client-reported context, shown in the admin list so an operator can tell
+    /// a phone from a script without opening another tool.
+    #[serde(rename = "deviceModel", default)]
+    pub device_model: String,
+    #[serde(rename = "osVersion", default)]
+    pub os_version: String,
+    #[serde(rename = "appVersion", default)]
+    pub app_version: String,
+    /// 0–100 from the detector. Sortable, and it explains the severity.
+    #[serde(default)]
+    pub score: i64,
+    #[serde(default)]
+    pub family: String,
+    /// Set by an admin when the record has been reviewed.
+    #[serde(default)]
+    pub dismissed: bool,
 }
 
 #[derive(Default)]
@@ -491,6 +508,31 @@ impl Store {
         }
     }
 
+    /// Marks an incident reviewed. The record stays, because deleting evidence
+    /// of an attempt is not the same as deciding it is handled.
+    pub async fn dismiss_incident(&self, id: &str) -> bool {
+        let found = {
+            let mut inner = self.inner.write().await;
+            match inner.incidents.iter_mut().find(|i| i.id == id) {
+                Some(incident) => {
+                    incident.dismissed = true;
+                    true
+                }
+                None => false,
+            }
+        };
+        if found {
+            if let Some(mongo) = &self.mongo {
+                let _ = mongo
+                    .db
+                    .collection::<Document>("incidents")
+                    .update_one(doc! { "_key": id }, doc! { "$set": { "dismissed": true } })
+                    .await;
+            }
+        }
+        found
+    }
+
     // ── History ─────────────────────────────────────────────────────────────
 
     /// Newest first. Scoped to the account email, which is the identity the
@@ -689,6 +731,12 @@ impl Store {
                 "snippet": &incident.snippet,
                 "pattern": &incident.pattern,
                 "severity": &incident.severity,
+                "deviceModel": &incident.device_model,
+                "osVersion": &incident.os_version,
+                "appVersion": &incident.app_version,
+                "score": incident.score,
+                "family": &incident.family,
+                "dismissed": incident.dismissed,
             };
             if let Err(err) = mongo
                 .db
