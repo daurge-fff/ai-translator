@@ -19,6 +19,11 @@ struct HistoryScreen: View {
 
     private var strings: Strings { model.strings }
 
+    /// "3 selected" while selecting, which says more than a bare number.
+    private var selectedTitle: String {
+        selection.isEmpty ? strings.history : "\(selection.count)"
+    }
+
     private var filtered: [TranslationRecord] {
         records.filter { $0.matches(query) }
     }
@@ -49,7 +54,7 @@ struct HistoryScreen: View {
                 list
             }
         }
-        .navigationTitle(isSelecting ? "\(selection.count)" : strings.history)
+        .navigationTitle(isSelecting ? selectedTitle : strings.history)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         .navigationBarBackButtonHidden(isSelecting)
@@ -171,25 +176,18 @@ struct HistoryScreen: View {
         }
 
         if isSelecting {
-            #if os(iOS)
-            ToolbarItem(placement: .bottomBar) {
+            // Leading, at the top, where the back button was. Deleting is the
+            // reason selection mode exists, so it owns the first slot rather than
+            // a bar at the bottom of the screen.
+            ToolbarItem(placement: .cancellationAction) {
                 Button(role: .destructive) {
                     showingDeleteSelected = true
                 } label: {
-                    Label(strings.deleteSelected, systemImage: "trash")
+                    Image(systemName: "trash")
                 }
                 .disabled(selection.isEmpty)
+                .accessibilityLabel(strings.deleteSelected)
             }
-            #else
-            ToolbarItem(placement: .primaryAction) {
-                Button(role: .destructive) {
-                    showingDeleteSelected = true
-                } label: {
-                    Label(strings.deleteSelected, systemImage: "trash")
-                }
-                .disabled(selection.isEmpty)
-            }
-            #endif
         }
     }
 

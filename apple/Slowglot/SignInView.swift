@@ -88,26 +88,35 @@ struct SignInView: View {
 
     // MARK: Mark
 
+    /// The app's own icon, masked to a circle, with a soft contact shadow.
+    ///
+    /// It is the same image the home screen shows, so the first screen and the
+    /// icon someone tapped are visibly the same app. `AppIcon` is addressable by
+    /// name without duplicating the asset.
     private var mark: some View {
         ZStack {
             Circle()
                 .fill(
                     LinearGradient(
-                        colors: [preferences.tint.opacity(0.22), preferences.tint.opacity(0.10)],
+                        colors: [preferences.tint.opacity(0.20), preferences.tint.opacity(0.06)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
-                .frame(width: 148, height: 148)
+                .frame(width: 176, height: 176)
+                .blur(radius: 18)
 
-            Circle()
-                .strokeBorder(.white.opacity(0.35), lineWidth: 1)
-                .frame(width: 148, height: 148)
-
-            Image(systemName: "character.bubble.fill")
-                .font(.system(size: 68))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(preferences.tint)
+            Image("AppMark")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: 120, height: 120)
+                .clipShape(.rect(cornerRadius: 27, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 27, style: .continuous)
+                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                }
+                .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
         }
         .accessibilityHidden(true)
     }
