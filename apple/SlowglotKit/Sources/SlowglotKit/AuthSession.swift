@@ -128,7 +128,7 @@ public final class AuthSession {
     public func renewedToken() async -> String? {
         #if canImport(GoogleSignIn)
         guard Self.isAvailable, GIDSignIn.sharedInstance.hasPreviousSignIn() else { return nil }
-        guard let renewed = await restoreFromSDK() else { return nil }
+        guard let renewed = await restoreFromSDK(forceRefresh: true) else { return nil }
         persist(renewed.profile)
         persistToken(renewed.token)
         idToken = renewed.token
@@ -261,10 +261,45 @@ public final class AuthSession {
         let token: String
     }
 
-    private func restoreFromSDK() async -> SignedIn? {
+    /// Restores the stored Google user and makes sure the ID token is usable.
+    ///
+    /// `restorePreviousSignIn` answers from the SDK's own cache and refreshes in
+    /// the background, so the token it returns is frequently the one that expired
+    /// an hour ago. Handing that to the API is what produced "Missing or invalid
+    /// Authorization header" on an app that looked signed in. The token is
+    /// therefore exchanged for a fresh one here, before anyone uses it.
+    private func restoreFromSDK(forceRefresh: Bool = false) async -> SignedIn? {
         await withCheckedContinuation { continuation in
             GIDSignIn.sharedInstance.restorePreviousSignIn { user, _ in
-                continuation.resume(returning: Self.signedIn(from: user))
+                guard let user else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                // A minute of slack: a token that expires while the request is in
+                // flight is as useless as one that already has.
+                let current = user.idToken
+                let usable = !forceRefresh
+                    && current?.tokenString.isEmpty == false
+                    && (current?.expirationDate.map { $0.timeIntervalSinceNow > 60 } ?? false)
+
+                if usable, let token = current?.tokenString {
+                    continuation.resume(returning: Self.signedIn(user, token: token))
+                    return
+                }
+
+                // Expired, expiring, or already rejected by the server: ask for a
+                // new one before anyone sends it.
+                user.refreshTokensIfNeeded { refreshed, _ in
+                    // A failed refresh still leaves the profile, so a network blip
+                    // does not sign the person out; they get the old token and a
+                    // 401 later, which is recoverable.
+                    let token = refreshed?.idToken?.tokenString
+                    continuation.resume(returning: Self.signedIn(
+                        user,
+                        token: (token?.isEmpty == false) ? token : current?.tokenString
+                    ))
+                }
             }
         }
     }
@@ -317,8 +352,8 @@ public final class AuthSession {
                 userInfo: [NSLocalizedDescriptionKey: "Google sign-in is not supported on this platform."])
     }
 
-    nonisolated private static func signedIn(from user: GIDGoogleUser?) -> SignedIn? {
-        guard let user, let token = user.idToken?.tokenString, !token.isEmpty else { return nil }
+    nonisolated private static func signedIn(_ user: GIDGoogleUser?, token: String?) -> SignedIn? {
+        guard let user, let token, !token.isEmpty else { return nil }
         return SignedIn(
             profile: UserProfile(
                 email: user.profile?.email ?? "",
@@ -336,7 +371,7 @@ public final class AuthSession {
     ) {
         if let error {
             continuation.resume(throwing: error)
-        } else if let result, let signedIn = signedIn(from: result.user) {
+        } else if let result, let signedIn = signedIn(result.user, token: result.user.idToken?.tokenString) {
             continuation.resume(returning: signedIn)
         } else {
             continuation.resume(throwing: NSError(
