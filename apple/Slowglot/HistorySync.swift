@@ -18,7 +18,20 @@ enum HistorySync {
         guard let remote = try? await api.history() else { return }
 
         let local = (try? context.fetch(FetchDescriptor<TranslationRecord>())) ?? []
-        var byID = Dictionary(uniqueKeysWithValues: local.map { ($0.id.uuidString, $0) })
+
+        // Built by hand rather than with `uniqueKeysWithValues`: two rows that
+        // ended up with the same identity (an older build could write that) must
+        // not take the screen down with "Duplicate values for key".
+        var byID: [String: TranslationRecord] = [:]
+        for record in local {
+            let key = record.identity.uuidString
+            if let existing = byID[key] {
+                // Keep the most recently written of the two.
+                if record.createdAt > existing.createdAt { byID[key] = record }
+            } else {
+                byID[key] = record
+            }
+        }
 
         // Server rows the device has not seen yet.
         for entry in remote where byID[entry.id] == nil {
@@ -29,15 +42,15 @@ enum HistorySync {
 
         // Rows the server no longer has: they were deleted on another device.
         let remoteIDs = Set(remote.map(\.id))
-        for record in local where !remoteIDs.contains(record.id.uuidString) && record.isSynced {
+        for record in local where !remoteIDs.contains(record.identity.uuidString) && record.synced {
             context.delete(record)
         }
 
         // Rows that only exist here.
-        for record in local where !record.isSynced {
+        for record in local where !record.synced {
             let entry = record.wireEntry
             if let _ = try? await api.saveHistory(entry) {
-                record.isSynced = true
+                record.synced = true
             }
         }
 
@@ -48,11 +61,11 @@ enum HistorySync {
     /// server. `isSynced` is the only state that matters: false means retry.
     static func save(_ record: TranslationRecord, context: ModelContext, api: APIClient) {
         try? context.save()
-        guard !record.isSynced else { return }
+        guard !record.synced else { return }
         let entry = record.wireEntry
         Task {
             if let _ = try? await api.saveHistory(entry) {
-                record.isSynced = true
+                record.synced = true
                 try? context.save()
             }
         }
@@ -61,7 +74,7 @@ enum HistorySync {
     /// Deletes locally at once and on the server in the background. The UI never
     /// waits for the network.
     static func delete(_ records: [TranslationRecord], context: ModelContext, api: APIClient) {
-        let ids = records.map { $0.id.uuidString }
+        let ids = records.map { $0.identity.uuidString }
         for record in records {
             context.delete(record)
         }
@@ -88,14 +101,15 @@ enum HistorySync {
     /// Retries rows that failed to sync earlier. Cheap when there are none: one
     /// fetch, no request.
     static func retryPending(context: ModelContext, api: APIClient) async {
-        let pending = (try? context.fetch(
-            FetchDescriptor<TranslationRecord>(predicate: #Predicate { $0.isSynced == false })
-        )) ?? []
+        // A predicate on an optional attribute is not supported by SwiftData, so
+        // the filter happens here.
+        let all = (try? context.fetch(FetchDescriptor<TranslationRecord>())) ?? []
+        let pending = all.filter { !$0.synced }
         guard !pending.isEmpty else { return }
         for record in pending {
             let entry = record.wireEntry
             if let _ = try? await api.saveHistory(entry) {
-                record.isSynced = true
+                record.synced = true
             }
         }
         try? context.save()

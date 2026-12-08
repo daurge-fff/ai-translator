@@ -10,7 +10,12 @@ public final class TranslationRecord {
     public var translatedText: String = ""
     public var sourceText: String = ""
     /// Stable identity shared with the server, so both sides name the same row.
-    public var id: UUID = UUID()
+    ///
+    /// Optional on purpose. A required attribute added to an existing store is a
+    /// migration that SwiftData cannot infer, and the container fails to open —
+    /// which is what crashed the history screen on builds before this one. An
+    /// optional attribute is added silently, and the getter below fills it in.
+    public var id: UUID?
     /// `Auto`, `ru`, `en-US`, …
     public var sourceLangCode: String = ""
     public var targetLangCode: String = ""
@@ -19,10 +24,10 @@ public final class TranslationRecord {
     public var createdAt: Date = Date()
     /// Groups translations requested in one debounced burst, so the history
     /// shows one entry per finished thought instead of one per keystroke.
-    public var groupID: UUID = UUID()
+    public var groupID: UUID?
     /// Whether the server has this row. A translation made offline is saved
-    /// locally first and synced later.
-    public var isSynced: Bool = false
+    /// locally first and synced later. Optional for the same migration reason.
+    public var isSynced: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -44,6 +49,22 @@ public final class TranslationRecord {
         self.createdAt = createdAt
         self.groupID = groupID
         self.isSynced = isSynced
+    }
+
+    // MARK: Stable identity
+
+    /// The identity used everywhere else. Rows written before `id` existed have
+    /// none, so one is assigned the first time they are read and saved back.
+    public var identity: UUID {
+        if let id { return id }
+        let fresh = UUID()
+        id = fresh
+        return fresh
+    }
+
+    public var synced: Bool {
+        get { isSynced ?? false }
+        set { isSynced = newValue }
     }
 
     /// Rebuilds a row the server already has, so a second device shows the same
@@ -71,11 +92,11 @@ public final class TranslationRecord {
         Language.named(targetLangCode) ?? Language(code: targetLangCode, name: targetLangCode, nativeName: "", flag: "")
     }
 
-    /// The row as the server stores it. `id` is the persistent identity, so a
-    /// delete on the server and a delete on the device name the same row.
+    /// The row as the server stores it. `identity` is what a delete on either
+    /// side names, so the two never disagree.
     public var wireEntry: HistoryEntry {
         HistoryEntry(
-            id: id.uuidString,
+            id: identity.uuidString,
             sourceText: sourceText,
             translatedText: translatedText,
             sourceLang: sourceLangCode,
@@ -122,9 +143,47 @@ public final class ContextTemplate {
 public enum SlowglotStore {
     public static let schema = Schema([TranslationRecord.self, ContextTemplate.self])
 
-    /// `inMemory: true` gives tests a throwaway store.
+    /// Opens the store, and never crashes the caller.
+    ///
+    /// If the on-disk store cannot be opened — an attribute added without a
+    /// migration, a corrupt file — the old store is moved aside and a fresh one
+    /// is created, so the app keeps working and history starts empty instead of
+    /// taking the screen down. That is the correct trade: a local history is a
+    /// convenience, the translator is the product.
     public static func container(inMemory: Bool = false) throws -> ModelContainer {
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory)
-        return try ModelContainer(for: schema, configurations: [configuration])
+
+        do {
+            return try ModelContainer(for: schema, configurations: [configuration])
+        } catch {
+            guard !inMemory else { throw error }
+            // Keep the unreadable store for a postmortem instead of deleting it.
+            quarantineStore()
+            return try ModelContainer(for: schema, configurations: [configuration])
+        }
+    }
+
+    /// Moves the store and its sidecars to a timestamped folder beside them.
+    private static func quarantineStore() {
+        let fileManager = FileManager.default
+        guard let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        else { return }
+        let folder = support.appendingPathComponent("Slowglot", isDirectory: true)
+        let stamp = Int(Date().timeIntervalSince1970)
+        let bin = folder.appendingPathComponent("unreadable-\(stamp)", isDirectory: true)
+
+        let names = ["default.store", "default.store-shm", "default.store-wal"]
+        let existing = names
+            .map { folder.appendingPathComponent($0) }
+            .filter { fileManager.fileExists(atPath: $0.path) }
+        guard !existing.isEmpty else { return }
+
+        try? fileManager.createDirectory(at: bin, withIntermediateDirectories: true)
+        for file in existing {
+            try? fileManager.moveItem(
+                at: file,
+                to: bin.appendingPathComponent(file.lastPathComponent)
+            )
+        }
     }
 }

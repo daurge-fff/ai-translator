@@ -3,13 +3,11 @@ import SlowglotKit
 
 /// The sign-in gate.
 ///
-/// The layout is deliberately plain: the mark, one sentence about what the app
-/// does, one button, and the consent line. Nothing is decorated, because a
-/// first screen has one job — say what this is and offer the only way in.
-///
-/// The background is the page colour with one soft wash of the accent behind the
-/// mark. It used to be a strong radial gradient, which made the button
-/// disappear into its own tint on a bright accent.
+/// Three zones, weighted like a poster: the mark owns the top third, the pitch
+/// owns the middle, and the only action sits at thumb height. The mark is the
+/// app's own glyph on a soft disc of the accent, the language row is real flags
+/// rather than a claim, and the whole column is capped so it does not stretch on
+/// a large screen.
 struct SignInView: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
@@ -20,27 +18,38 @@ struct SignInView: View {
 
     private var strings: Strings { model.strings }
 
+    /// Flags shown under the pitch: the four regional variants of English, which
+    /// is the feature this app has and other translators do not.
+    private let flags = ["🇺🇸", "🇬🇧", "🇦🇺", "🇨🇦", "🇲🇽", "🇧🇷", "🇩🇪", "🇯🇵", "🇰🇷", "🇫🇷"]
+
     var body: some View {
         ZStack {
             background
 
             VStack(spacing: 0) {
-                Spacer(minLength: 32)
+                Spacer(minLength: 16)
 
-                header
+                mark
+                    .opacity(appeared ? 1 : 0)
+                    .scaleEffect(appeared ? 1 : 0.92)
+
+                Spacer(minLength: 20)
+
+                pitch
                     .opacity(appeared ? 1 : 0)
                     .offset(y: appeared ? 0 : 10)
 
-                Spacer(minLength: 40)
+                Spacer(minLength: 24)
 
                 actions
                     .opacity(appeared ? 1 : 0)
                     .offset(y: appeared ? 0 : 14)
 
-                Spacer(minLength: 28)
+                Spacer(minLength: 8)
             }
-            .frame(maxWidth: 360)
-            .padding(.horizontal, 28)
+            .frame(maxWidth: 400)
+            .padding(.horizontal, 26)
+            .padding(.bottom, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .sheet(item: $document) { doc in
@@ -57,36 +66,56 @@ struct SignInView: View {
             Text(error ?? "")
         }
         .onAppear {
-            withAnimation(.smooth(duration: 0.5)) { appeared = true }
+            withAnimation(.smooth(duration: 0.6)) { appeared = true }
         }
     }
 
     // MARK: Background
 
+    /// The accent as a light wash from the top, fading into the page colour. It
+    /// gives the screen a direction without drawing a shape.
     private var background: some View {
         ZStack {
             Color.slowglotCanvas
-            // One wash, light enough that a filled button still stands out.
-            RadialGradient(
-                colors: [preferences.tint.opacity(0.07), .clear],
-                center: .init(x: 0.5, y: 0.26),
-                startRadius: 8,
-                endRadius: 340
+            LinearGradient(
+                colors: [preferences.tint.opacity(0.18), preferences.tint.opacity(0.04), .clear],
+                startPoint: .top,
+                endPoint: .center
             )
         }
         .ignoresSafeArea()
     }
 
-    // MARK: Header
+    // MARK: Mark
 
-    private var header: some View {
-        VStack(spacing: 18) {
+    private var mark: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [preferences.tint.opacity(0.22), preferences.tint.opacity(0.10)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 148, height: 148)
+
+            Circle()
+                .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+                .frame(width: 148, height: 148)
+
             Image(systemName: "character.bubble.fill")
-                .font(.system(size: 52))
+                .font(.system(size: 68))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(preferences.tint)
-                .accessibilityHidden(true)
+        }
+        .accessibilityHidden(true)
+    }
 
+    // MARK: Pitch
+
+    private var pitch: some View {
+        VStack(spacing: 18) {
             VStack(spacing: 8) {
                 Text(strings.signInTitle)
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
@@ -97,30 +126,79 @@ struct SignInView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            // Real flags. A claim about languages is weaker than showing them.
+            HStack(spacing: 6) {
+                ForEach(flags.prefix(6), id: \.self) { flag in
+                    Text(flag)
+                        .font(.title3)
+                }
+                Text("+95")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 2)
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .background(.fill.quaternary, in: .capsule)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(strings.featureLanguages)
+
+            VStack(spacing: 14) {
+                proof(
+                    symbol: "arrow.triangle.2.circlepath",
+                    title: strings.featureSync
+                )
+                proof(
+                    symbol: "globe.badge.chevron.backward",
+                    title: strings.featureLanguages
+                )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// One line of evidence: a small glyph and a sentence. Two, not three — a
+    /// list on a splash screen stops being read at the third item.
+    private func proof(symbol: String, title: String) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(preferences.tint)
+                .frame(width: 20)
+                .padding(.top, 1)
+
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     // MARK: Actions
 
     private var actions: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             Button {
                 Task {
                     error = await model.auth.signIn()
                     if error == nil { await model.didSignIn() }
                 }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     if model.auth.isSigningIn {
                         ProgressView()
                             .controlSize(.small)
                             .tint(.white)
                     } else {
-                        // A white plate behind the mark: it is the one element on
-                        // the button that must stay legible on every accent.
-                        GoogleMark(size: 18)
-                            .padding(3)
+                        Image("GoogleG")
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 18, height: 18)
+                            .padding(6)
                             .background(.white, in: .circle)
+                            .accessibilityHidden(true)
                     }
 
                     Text(strings.signInWithGoogle)
@@ -128,7 +206,7 @@ struct SignInView: View {
                         .foregroundStyle(.white)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 2)
+                .padding(.vertical, 5)
             }
             .buttonStyle(.glassProminent)
             .tint(preferences.tint)
@@ -136,15 +214,13 @@ struct SignInView: View {
             .disabled(model.auth.isSigningIn || !AuthSession.isAvailable)
 
             consentLine
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// The consent paragraph. The two documents are real markdown links inside
-    /// the sentence, so they wrap with the text and are tappable in place.
     private var consentLine: some View {
         Text(consentMarkdown)
             .tint(.accentColor)

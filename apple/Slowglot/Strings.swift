@@ -85,6 +85,9 @@ struct Strings: Sendable {
     let signInTitle: String
     let signInSubtitle: String
     let signInWithGoogle: String
+    let featureSituation: String
+    let featureLanguages: String
+    let featureSync: String
     let signInFooter: String
     let consentPrefix: String
     let consentTerms: String
