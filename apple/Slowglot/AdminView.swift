@@ -359,79 +359,64 @@ struct AdminView: View {
                     }
                     Haptics.selection()
                 } else {
-                    withAnimation(.snappy) {
+                    withAnimation(.smooth(duration: 0.3)) {
                         if isOpen { expanded.remove(incident.id) } else { expanded.insert(incident.id) }
                     }
                 }
             } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(tint)
-                                    .frame(width: 6, height: 6)
-                                Text(incident.severity.uppercased())
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.primary)
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(tint.opacity(0.16), in: .capsule)
-
-                            Text(incident.family?.replacingOccurrences(of: "_", with: " ") ?? "Refused request")
-                                .font(.subheadline.weight(.semibold))
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(tint)
+                                .frame(width: 6, height: 6)
+                            Text(incident.severity.uppercased())
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(.primary)
-                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(tint.opacity(0.16), in: .capsule)
 
-                            Spacer(minLength: 4)
+                        Text(familyTitle(incident.family))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
 
-                            if let score = incident.score {
-                                Text("score \(score)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+                        Spacer(minLength: 4)
 
-                            Image(systemName: selectingIncidents
-                                ? (isSelected ? "checkmark.circle.fill" : "circle")
-                                : (isOpen ? "chevron.up" : "chevron.down"))
+                        if let score = incident.score, isOpen {
+                            Text("score \(score)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .transition(.opacity)
+                        }
+
+                        if selectingIncidents {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(isSelected ? AnyShapeStyle(tint) : AnyShapeStyle(.tertiary))
+                                .contentTransition(.symbolEffect(.replace))
+                        } else {
+                            // One glyph that turns, instead of two that swap:
+                            // the swap was the part that looked jerky.
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(isOpen ? 180 : 0))
                         }
-
-                        Text(incident.snippet)
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                            .lineLimit(isOpen ? nil : 3)
-                            .multilineTextAlignment(.leading)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 10) {
-                                if !incident.user.isEmpty, incident.user != "anonymous" {
-                                    Label(incident.user, systemImage: "person.crop.circle")
-                                        .lineLimit(1)
-                                }
-                                if let device = incident.deviceModel, !device.isEmpty {
-                                    Label(device, systemImage: "iphone")
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-
-                            HStack(spacing: 10) {
-                                if !incident.ip.isEmpty {
-                                    Label(incident.ip, systemImage: "network")
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                                Text(ISODate.parse(incident.timestamp) ?? Date.distantPast,
-                                     format: .dateTime.day().month().hour().minute())
-                                    .lineLimit(1)
-                            }
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                     }
+
+                    Text(incident.snippet)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(isOpen ? nil : 2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    // Who and when, in both states: an open card should not lose
+                    // the line that says whose request it was.
+                    metaLine(incident)
                 }
                 .contentShape(.rect)
             }
@@ -444,7 +429,7 @@ struct AdminView: View {
 
             if isOpen, !selectingIncidents {
                 details(incident)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.blurReplace)
             }
         }
         .padding(14)
@@ -462,6 +447,39 @@ struct AdminView: View {
         .padding(.vertical, 2)
     }
 
+    /// The one line that stays when a card is closed: who, and when. The device
+    /// and the address move into the panel — four fields on one line is four
+    /// ellipses.
+    private func metaLine(_ incident: Incident) -> some View {
+        HStack(spacing: 6) {
+            if !incident.user.isEmpty, incident.user != "anonymous" {
+                Text(incident.user)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else if let device = incident.deviceModel, !device.isEmpty {
+                Text(device)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            Text(ISODate.parse(incident.timestamp) ?? Date.distantPast,
+                 format: .relative(presentation: .named))
+                .lineLimit(1)
+                .layoutPriority(1)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+
+    /// `unknown` is what the classifier writes when no family matched. Printing
+    /// that word in a moderation list reads like a bug, not a fact.
+    private func familyTitle(_ family: String?) -> String {
+        guard let family, !family.isEmpty else { return "Refused request" }
+        if family == "unknown" { return "unrecognised" }
+        return family.replacingOccurrences(of: "_", with: " ")
+    }
+
     private func severityColor(_ severity: String) -> Color {
         switch severity.lowercased() {
         case "critical": .red
@@ -473,49 +491,58 @@ struct AdminView: View {
     }
 
     /// Everything an operator needs, each field selectable so an address or an
-    /// identifier can be copied straight into another tool.
+    /// identifier can be copied straight into another tool. The panel sits on
+    /// its own fill so an open card reads as two layers, not one long column.
     private func details(_ incident: Incident) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(fields(of: incident), id: \.label) { field in
-                HStack(alignment: .top, spacing: 8) {
+        let rows = fields(of: incident)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.label) { index, field in
+                HStack(spacing: 10) {
                     Text(field.label)
-                        .font(.caption)
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 84, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 72, alignment: .leading)
+
                     Text(field.value)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .truncationMode(.middle)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+
+                    Spacer(minLength: 4)
+
                     Button {
                         copy(field.value)
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.caption2)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 36, height: 30)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.tertiary)
                     .accessibilityLabel("Copy \(field.label)")
                 }
+                .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                Divider()
+
+                if index < rows.count - 1 {
+                    Divider().padding(.leading, 10)
+                }
             }
 
             if !incident.pattern.isEmpty {
+                Divider().padding(.leading, 10)
                 Text(incident.pattern)
                     .font(.caption2.monospaced())
                     .foregroundStyle(.tertiary)
                     .textSelection(.enabled)
-                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
             }
         }
-        .padding(.leading, 22)
-        .padding(.trailing, 4)
+        .background(.fill.quaternary.opacity(0.55), in: .rect(cornerRadius: 12))
     }
 
     private func fields(of incident: Incident) -> [(label: String, value: String)] {
@@ -666,6 +693,14 @@ struct AdminView: View {
             self.notificationCount = (await notificationsTask)?.count ?? 0
             self.users = (loadedUsers?.isEmpty == false) ? loadedUsers! : derivedUsers()
             errorMessage = nil
+
+            #if DEBUG
+            // `-openFirstIncident` opens the newest card so the expanded state
+            // can be looked at (and captured) without tapping through.
+            if DemoFlags.openFirstIncident, expanded.isEmpty, let first = self.incidents.first {
+                expanded.insert(first.id)
+            }
+            #endif
         } catch {
             if !model.isDemoSession {
                 errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription

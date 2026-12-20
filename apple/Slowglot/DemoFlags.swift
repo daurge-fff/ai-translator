@@ -76,6 +76,16 @@ enum DemoFlags {
         return nil
         #endif
     }
+    /// `-openFirstIncident` — opens the newest blocked-attempt card, for
+    /// screenshots of the expanded state (DEBUG only).
+    static var openFirstIncident: Bool {
+        #if DEBUG
+        return contains("-openFirstIncident") || UserDefaults.standard.bool(forKey: "demo.openFirstIncident")
+        #else
+        return false
+        #endif
+    }
+
     /// `-dictationDemo` — shows the recording bar with synthetic levels, so the
     /// animation can be inspected without a microphone (DEBUG only).
     static var dictationDemo: Bool {

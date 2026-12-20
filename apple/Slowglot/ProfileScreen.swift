@@ -237,15 +237,6 @@ struct ProfileScreen: View {
         Section {
             // `.switch` is the iOS switch. Without it a `Toggle` inside a `Form`
             // can render as a trailing checkmark, which reads as a checkbox.
-            Toggle(isOn: $preferences.autoTranslate) {
-                Label {
-                    Text(strings.autoTranslate)
-                } icon: {
-                    SettingsIcon(symbol: "text.append", tint: .orange)
-                }
-            }
-            .toggleStyle(.switch)
-
             Toggle(isOn: $preferences.haptics) {
                 Label {
                     Text(strings.haptics)
@@ -257,7 +248,7 @@ struct ProfileScreen: View {
         } header: {
             Text(strings.translation)
         } footer: {
-            Text(preferences.autoTranslate ? strings.autoTranslateFooter : strings.hapticsFooter)
+            Text(strings.hapticsFooter)
         }
     }
 
