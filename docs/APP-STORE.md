@@ -339,22 +339,30 @@ dictation, not at launch. Say in Review Notes that dictation exists, that it is
 iOS-only, and that the audio is not sent to your backend. If the build you
 submit has no dictation screen, remove the keys and the two `.strings` files.
 
-**Google sign-in.** Sign-in is the only way into the app, and it is Google-only.
-Review notes must say so and how to test it. Two rules matter:
+**Sign in with Apple and Google.** Sign-in is the only way into the app. Both
+providers are implemented: the login screen shows Apple's own button above
+Google, and the server exchanges a verified Apple identity token for its own
+30-day session (`POST /api/auth/apple`), so an Apple account no longer needs a
+Google account to sync.
 
-- *Guideline 4.8 (Login Services).* Apps that use a third-party login for the
-  primary account must also offer an equivalent option — in practice, Sign in
-  with Apple — that limits data to name and email, lets the user hide the email,
-  and does not use the login for advertising. Slowglot does not qualify for the
-  enterprise/education exemptions. Expect a 4.8 rejection with Google as the
-  only option. The reliable fix is adding Sign in with Apple (and validating
-  Apple identity tokens on the backend); the alternative is to argue an
-  exemption, which historically has not worked for consumer apps. **Decision
-  needed before submission.**
+- *Guideline 4.8 (Login Services).* Apple is now offered, so the rule is met —
+  **but only in a build signed with the `com.apple.developer.applesignin`
+  entitlement.** A personal development team cannot sign that entitlement, so
+  the free build hides the Apple button entirely and shows Google alone. That
+  build would be rejected under 4.8. Before submitting: enroll in the Apple
+  Developer Program, then in `apple/project.yml` restore
+  `CODE_SIGN_ENTITLEMENTS[sdk=iphone*]` and the `APPLE_SIGN_IN` compilation
+  condition (both are present, commented out), and set `APPLE_CLIENT_ID` and
+  `SESSION_SECRET` on the server.
 - *Guideline 2.1 (App Completeness).* Provide a working demo Google account in
   Review Notes, or state clearly that any Google account works and that no
   separate registration exists. Accounts with 2FA are a common cause of
-  “could not sign in”.
+  “could not sign in”. Mention that Apple's sheet can be cancelled without
+  leaving a half-created account.
+- *Sign in with Apple on the server.* Review notes: the identity token is
+  verified against Apple's public keys (issuer, audience, expiry) and is never
+  used as an API credential; the app stores only the returned session token in
+  the Keychain.
 
 **Data collection.** Answer with the manifest: email, user content, device ID;
 linked; app functionality; no tracking; no ads; no analytics SDK. The backend is
@@ -399,16 +407,21 @@ Replace the bracketed parts; delete the option that does not apply.
 
 ```text
 Slowglot translates text with the situation around it (who you are writing to,
-how formal). Google is the only sign-in: tap “Continue with Google” and use any
-Google account — there is no separate registration form.
+how formal). Sign in with Apple is the first option, and “Continue with Google”
+sits below it; both lead to the same account screen. There is no separate
+registration form.
 
 Demo account: [EMAIL] / [PASSWORD]. (Or: any Google account works; the app has no
 separate credentials of its own.)
 
 The backend at https://translator.clearn.top is operated by the developer, not
 a third party. It validates the Google ID token, calls a translation model and
-stores the signed-in user's history so it follows them to another device. All
-traffic is HTTPS (TLS 1.2+); App Transport Security has no exceptions in the
+stores the signed-in user's history so it follows them to another device. For
+Apple, the app sends the Apple identity token to the backend, which checks the
+signature against Apple's public keys, the issuer, the audience (the app's
+bundle id) and the expiry, then returns the app's own 30-day session; the Apple
+token is never used as an API credential. All traffic is HTTPS (TLS 1.2+); App
+Transport Security has no exceptions in the
 app. No advertising, no analytics SDK, no tracking across apps or websites.
 
 Data: Google account email, the text being translated, the language pair, the
@@ -436,7 +449,7 @@ Google.]
 | 5 | Demo Google account | Email + password for Review Notes, 2FA off or a note explaining it |
 | 6 | Screenshots | 6.9" set (1320×2868); Mac set at 2880×1800 if shipping macOS |
 | 7 | App icon | Done: alpha removed, macOS slots filled; re-check if artwork changes |
-| 8 | Sign in with Apple decision | Guideline 4.8 risk — add it, or accept a likely rejection |
+| 8 | Sign in with Apple | Implemented end to end. Before submitting: enroll in the Apple Developer Program, restore the two commented lines in `apple/project.yml`, set `SESSION_SECRET` (and `APPLE_CLIENT_ID` if the bundle id changes) on the server, then confirm the Apple button appears on iPhone and Mac |
 | 9 | Account deletion decision | Guideline 5.1.1(v) — add the endpoint + Profile row, or answer honestly and accept the risk |
 | 10 | Privacy policy check | Confirm `https://vitiaz.dev/privacy.html` matches the shipping build (account deletion, analytics, retention) |
 | 11 | Mac App Store | Decide whether to ship macOS in this submission; the sandbox entitlement and category are already in place |
