@@ -538,14 +538,14 @@ struct TranslateScreen: View {
                     copyResult()
                 }
 
-                ShareLink(item: result) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.body.weight(.medium))
-                        .frame(minHeight: 24)
-                }
-                .buttonStyle(.glass)
-                .tint(.primary)
-                .accessibilityLabel(strings.shareAction)
+                TranslationShareButton(
+                    text: result,
+                    source: sourceText,
+                    sourceLanguage: sourceLang,
+                    targetLanguage: targetLang,
+                    situation: situationChipTitle,
+                    label: strings.shareAction
+                )
 
                 Spacer(minLength: 0)
 

@@ -81,6 +81,7 @@ final class Preferences {
         static let accent = "pref.accent"
         static let customAccent = "pref.accent.custom"
         static let haptics = "pref.haptics"
+        static let shareAsImage = "pref.share.image"
         static let sourceLang = "pref.lang.source"
         static let targetLang = "pref.lang.target"
     }
@@ -110,6 +111,12 @@ final class Preferences {
     /// The app's own switch over every generator. `Haptics` reads it before it
     /// fires, so turning it off actually means silence rather than silence on
     /// the one path that remembered to check.
+    /// Share a translation as a picture instead of a block of text. On by
+    /// default; the toggle is for people who want plain text in a chat.
+    var shareAsImage: Bool {
+        didSet { write(shareAsImage, forKey: Key.shareAsImage) }
+    }
+
     var haptics: Bool {
         didSet {
             write(haptics, forKey: Key.haptics)
@@ -142,6 +149,7 @@ final class Preferences {
         self.accent = accentRaw.flatMap(Accent.init(rawValue:))
         self.customAccent = custom ?? .blue
         self.haptics = defaults.object(forKey: Key.haptics) as? Bool ?? true
+        self.shareAsImage = defaults.object(forKey: Key.shareAsImage) as? Bool ?? true
         Haptics.isEnabled = self.haptics
         self.sourceLangCode = defaults.string(forKey: Key.sourceLang).flatMap { $0.isEmpty ? nil : $0 }
         self.targetLangCode = defaults.string(forKey: Key.targetLang).flatMap { $0.isEmpty ? nil : $0 }

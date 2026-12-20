@@ -54,6 +54,8 @@ struct Strings: Sendable {
     // Behaviour
     let translation: String
     let haptics: String
+    let shareAsPicture: String
+    let shareAsPictureFooter: String
     let hapticsFooter: String
 
     // About

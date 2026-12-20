@@ -44,6 +44,8 @@ extension Strings {
 
         translation: "Translation",
         haptics: "Haptic feedback",
+        shareAsPicture: "Share as a picture",
+        shareAsPictureFooter: "A translation leaves as a wide card with both languages. Turn off to send plain text.",
         hapticsFooter: "A light tap when a translation completes.",
 
         version: "Version",
@@ -238,6 +240,8 @@ extension Strings {
 
         translation: "Перевод",
         haptics: "Тактильный отклик",
+        shareAsPicture: "Поделиться картинкой",
+        shareAsPictureFooter: "Перевод уходит широкой карточкой с обоими языками. Выключите, чтобы отправлять просто текст.",
         hapticsFooter: "Лёгкий отклик, когда перевод готов.",
 
         version: "Версия",
