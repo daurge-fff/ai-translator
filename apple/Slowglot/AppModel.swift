@@ -125,6 +125,9 @@ final class AppModel {
             isDemoSession = true
             auth.enterDemoSession()
             applyDemoTab()
+            #if DEBUG
+            notifications = DemoAdmin.notifications
+            #endif
             // A demo profile still uses a token already on the device, so the
             // screens run against the real server when one is available.
             await api.setIDToken(Keychain.shared.string(for: .idToken))

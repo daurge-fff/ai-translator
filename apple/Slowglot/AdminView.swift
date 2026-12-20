@@ -20,6 +20,12 @@ struct AdminView: View {
     @State private var query = ""
     @State private var severityFilter = "all"
     @State private var selectedUser: AdminUser?
+    @State private var incidentSelection = Set<String>()
+    @State private var selectingIncidents = false
+    @State private var showingDeleteAllIncidents = false
+    @State private var showingDeleteSelectedIncidents = false
+    @State private var pendingDeleteIncident: Incident?
+    @State private var didSeedDemo = false
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var expanded: Set<String> = []
@@ -62,30 +68,41 @@ struct AdminView: View {
 
     var body: some View {
         List {
-            AdminOverviewSection(stats: stats, users: users, incidents: incidents, bans: bans)
-            accountsSection
+            if DemoFlags.adminSection != "blocked" {
+                AdminOverviewSection(stats: stats, users: users, incidents: incidents, bans: bans)
+                accountsSection
 
-            Section {
-                NavigationLink {
-                    AdminNotificationsView(strings: strings)
-                } label: {
-                    Label(strings.notificationsSent, systemImage: "paperplane.fill")
+                Section {
+                    NavigationLink {
+                        AdminNotificationsView(strings: strings)
+                    } label: {
+                        Label(strings.notificationsSent, systemImage: "paperplane.fill")
+                    }
                 }
             }
 
             if !activeIncidents.isEmpty {
                 Section {
                     AdminBlockedSummaryContent(incidents: activeIncidents, stats: stats)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
 
                     ForEach(filteredIncidents) { incident in
                         incidentRow(incident)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
                 } header: {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("Blocked attempts")
-                        Spacer()
+                        Text("\(filteredIncidents.count)")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+
+                        Spacer(minLength: 4)
+
                         Menu {
                             Picker("Severity", selection: $severityFilter) {
                                 Text("All severities").tag("all")
@@ -97,10 +114,38 @@ struct AdminView: View {
                         } label: {
                             Text(severityFilter == "all" ? "All" : severityFilter.capitalized)
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tint)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.fill.quaternary, in: .capsule)
+                                .frame(minHeight: 44)
+                                .contentShape(.rect)
                         }
-                        Text("\(filteredIncidents.count)")
-                            .monospacedDigit()
+                        .menuIndicator(.hidden)
+                        .menuStyle(.borderlessButton)
+                        .tint(.secondary)
+                        .accessibilityLabel("Filter blocked attempts")
+
+                        Menu {
+                            Button(selectingIncidents ? "Done selecting" : "Select") {
+                                withAnimation {
+                                    selectingIncidents.toggle()
+                                    incidentSelection.removeAll()
+                                }
+                            }
+                            Button("Delete all", role: .destructive) {
+                                showingDeleteAllIncidents = true
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(.rect)
+                        }
+                        .menuIndicator(.hidden)
+                        .menuStyle(.borderlessButton)
+                        .tint(.secondary)
+                        .accessibilityLabel("Bulk actions")
                     }
                 } footer: {
                     Text("Each row is a request the server refused before it reached the model. Expanding one shows the device, the score and the pattern, and lets you act on it.")
@@ -110,6 +155,7 @@ struct AdminView: View {
             bansSection
         }
         .slowglotListChrome()
+        .tabBarContentInset()
         .navigationTitle(strings.adminTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -117,6 +163,49 @@ struct AdminView: View {
         .searchable(text: $query, prompt: "Search accounts")
         .refreshable { await load() }
         .task { await load() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selectingIncidents {
+                incidentSelectionBar
+            }
+        }
+        .confirmationDialog(
+            "Delete all blocked attempts?",
+            isPresented: $showingDeleteAllIncidents,
+            titleVisibility: .visible
+        ) {
+            Button("Delete all", role: .destructive) {
+                Task { await clearIncidents() }
+            }
+        } message: {
+            Text("Every incident will be removed from the store. This cannot be undone.")
+        }
+        .confirmationDialog(
+            "Delete the selected attempts?",
+            isPresented: $showingDeleteSelectedIncidents,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                Task { await deleteSelectedIncidents() }
+            }
+        } message: {
+            Text("They will be removed from the store.")
+        }
+        .confirmationDialog(
+            "Delete this attempt?",
+            isPresented: Binding(
+                get: { pendingDeleteIncident != nil },
+                set: { if !$0 { pendingDeleteIncident = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let incident = pendingDeleteIncident {
+                    Task { await deleteIncident(incident) }
+                }
+            }
+        } message: {
+            Text("The record will be removed from the store.")
+        }
         .sheet(item: $selectedUser) { user in
             AdminUserSheet(user: user, strings: strings) {
                 await load()
@@ -190,34 +279,124 @@ struct AdminView: View {
 
     // MARK: Incidents
 
+    private var incidentSelectionBar: some View {
+        HStack {
+            Button(incidentSelection.count == filteredIncidents.count ? "Deselect all" : "Select all") {
+                if incidentSelection.count == filteredIncidents.count {
+                    incidentSelection.removeAll()
+                } else {
+                    incidentSelection = Set(filteredIncidents.map(\.id))
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+
+            Spacer(minLength: 12)
+
+            Button(role: .destructive) {
+                showingDeleteSelectedIncidents = true
+            } label: {
+                Text(incidentSelection.isEmpty ? "Delete" : "Delete (\(incidentSelection.count))")
+                    .fontWeight(.medium)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .disabled(incidentSelection.isEmpty)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func clearIncidents() async {
+        do {
+            try await model.api.clearIncidents()
+            await load()
+            withAnimation {
+                selectingIncidents = false
+                incidentSelection.removeAll()
+            }
+        } catch {
+            errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+        }
+    }
+
+    private func deleteSelectedIncidents() async {
+        do {
+            try await model.api.deleteIncidents(ids: Array(incidentSelection))
+            await load()
+            withAnimation {
+                incidentSelection.removeAll()
+                selectingIncidents = false
+            }
+        } catch {
+            errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+        }
+    }
+
+    private func deleteIncident(_ incident: Incident) async {
+        do {
+            try await model.api.deleteIncident(id: incident.id)
+            await load()
+        } catch {
+            errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+        }
+    }
+
     private func incidentRow(_ incident: Incident) -> some View {
         let isOpen = expanded.contains(incident.id)
+        let isSelected = incidentSelection.contains(incident.id)
+        let tint = severityColor(incident.severity)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             Button {
-                withAnimation(.snappy) {
-                    if isOpen { expanded.remove(incident.id) } else { expanded.insert(incident.id) }
+                if selectingIncidents {
+                    if isSelected {
+                        incidentSelection.remove(incident.id)
+                    } else {
+                        incidentSelection.insert(incident.id)
+                    }
+                    Haptics.selection()
+                } else {
+                    withAnimation(.snappy) {
+                        if isOpen { expanded.remove(incident.id) } else { expanded.insert(incident.id) }
+                    }
                 }
             } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    SeverityDot(severity: incident.severity)
-
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(incident.family?.replacingOccurrences(of: "_", with: " ") ?? incident.severity)
+                        HStack(spacing: 8) {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(tint)
+                                    .frame(width: 6, height: 6)
+                                Text(incident.severity.uppercased())
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(tint.opacity(0.16), in: .capsule)
+
+                            Text(incident.family?.replacingOccurrences(of: "_", with: " ") ?? "Refused request")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .textCase(.uppercase)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
                             Spacer(minLength: 4)
+
                             if let score = incident.score {
                                 Text("score \(score)")
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(.secondary)
                             }
-                            Text(ISODate.parse(incident.timestamp) ?? Date.distantPast,
-                                 format: .dateTime.day().month().hour().minute())
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+
+                            Image(systemName: selectingIncidents
+                                ? (isSelected ? "checkmark.circle.fill" : "circle")
+                                : (isOpen ? "chevron.up" : "chevron.down"))
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(isSelected ? AnyShapeStyle(tint) : AnyShapeStyle(.tertiary))
                         }
 
                         Text(incident.snippet)
@@ -226,40 +405,71 @@ struct AdminView: View {
                             .lineLimit(isOpen ? nil : 3)
                             .multilineTextAlignment(.leading)
 
-                        HStack(spacing: 6) {
-                            if !incident.user.isEmpty, incident.user != "anonymous" {
-                                Text(incident.user)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 10) {
+                                if !incident.user.isEmpty, incident.user != "anonymous" {
+                                    Label(incident.user, systemImage: "person.crop.circle")
+                                        .lineLimit(1)
+                                }
+                                if let device = incident.deviceModel, !device.isEmpty {
+                                    Label(device, systemImage: "iphone")
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
                             }
-                            if let device = incident.deviceModel, !device.isEmpty {
-                                Text("·")
-                                Text(device)
+
+                            HStack(spacing: 10) {
+                                if !incident.ip.isEmpty {
+                                    Label(incident.ip, systemImage: "network")
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                Text(ISODate.parse(incident.timestamp) ?? Date.distantPast,
+                                     format: .dateTime.day().month().hour().minute())
+                                    .lineLimit(1)
                             }
-                            if !incident.ip.isEmpty {
-                                Text("·")
-                                Text(incident.ip)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
                         }
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
                     }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            if isOpen {
+            if !selectingIncidents {
+                actions(for: incident)
+            }
+
+            if isOpen, !selectingIncidents {
                 details(incident)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(12)
-        .background(.fill.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
+        .padding(14)
+        .background(.fill.quaternary.opacity(0.5), in: .rect(cornerRadius: 18))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(.separator.opacity(0.35), lineWidth: 0.5)
+        }
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(tint)
+                .frame(width: 3)
+                .padding(.vertical, 14)
+        }
         .padding(.vertical, 2)
+    }
+
+    private func severityColor(_ severity: String) -> Color {
+        switch severity.lowercased() {
+        case "critical": .red
+        case "high": .orange
+        case "medium": .yellow
+        case "low": .blue
+        default: .secondary
+        }
     }
 
     /// Everything an operator needs, each field selectable so an address or an
@@ -271,18 +481,22 @@ struct AdminView: View {
                     Text(field.label)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 84, alignment: .leading)
+                        .frame(minWidth: 84, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(field.value)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                         .lineLimit(2)
                         .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Button {
                         copy(field.value)
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.caption2)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.tertiary)
@@ -299,9 +513,6 @@ struct AdminView: View {
                     .textSelection(.enabled)
                     .padding(.vertical, 6)
             }
-
-            actions(for: incident)
-                .padding(.top, 6)
         }
         .padding(.leading, 22)
         .padding(.trailing, 4)
@@ -319,7 +530,7 @@ struct AdminView: View {
     }
 
     private func actions(for incident: Incident) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 8) {
             Menu {
                 if !incident.user.isEmpty, incident.user != "anonymous" {
                     Button { action = .ban(incident, .user) } label: {
@@ -336,29 +547,53 @@ struct AdminView: View {
                         Label("Block this IP address", systemImage: "network.slash")
                     }
                 }
-                Divider()
-                Button { action = .warn(incident) } label: {
-                    Label("Send a warning", systemImage: "bell.badge")
-                }
             } label: {
-                Label("Act on this", systemImage: "hand.raised")
-                    .font(.footnote.weight(.medium))
+                Image(systemName: "hand.raised")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 40, height: 40)
+                    .glassEffect(.regular.interactive(), in: .circle)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Block")
 
-            Button {
+            incidentAction("bell.badge", label: "Warn") {
+                action = .warn(incident)
+            }
+
+            incidentAction("checkmark.circle", label: "Mark reviewed") {
                 Task { await dismiss(incident) }
-            } label: {
-                Label("Mark reviewed", systemImage: "checkmark.circle")
-                    .font(.footnote)
             }
-            .buttonStyle(.borderless)
 
-            AdminShareButton(filename: "incident-\(incident.id)") {
+            incidentAction("trash", label: "Delete", tint: .red) {
+                pendingDeleteIncident = incident
+            }
+
+            Spacer(minLength: 8)
+
+            AdminShareButton(filename: "incident-\(incident.id)", compact: true, size: 40) {
                 AdminIncidentShareCard(incident: incident)
             }
         }
+        .padding(.top, 2)
+    }
+
+    private func incidentAction(
+        _ symbol: String,
+        label: String,
+        tint: Color = .primary,
+        _ action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(tint)
+                .frame(width: 40, height: 40)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     // MARK: Bans
@@ -415,6 +650,7 @@ struct AdminView: View {
     private func load() async {
         isLoading = true
         defer { isLoading = false }
+
         do {
             async let bansTask = model.api.accessControl()
             async let incidentsTask = model.api.incidents()
@@ -436,6 +672,15 @@ struct AdminView: View {
             }
             self.users = derivedUsers()
         }
+
+        #if DEBUG
+        if model.isDemoSession, !didSeedDemo {
+            didSeedDemo = true
+            incidents = DemoAdmin.incidents
+            stats = DemoAdmin.stats
+            users = derivedUsers()
+        }
+        #endif
     }
 
     /// Older deployments do not have the accounts endpoint yet. The incidents,

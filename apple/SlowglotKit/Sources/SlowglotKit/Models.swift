@@ -294,6 +294,22 @@ public struct AdminStats: Codable, Hashable, Sendable {
         public let outputTokens: Int?
         public let costUsd: Double?
         public var id: String { date }
+
+        public init(
+            date: String,
+            translations: Int = 0,
+            incidents: Int = 0,
+            inputTokens: Int? = nil,
+            outputTokens: Int? = nil,
+            costUsd: Double? = nil
+        ) {
+            self.date = date
+            self.translations = translations
+            self.incidents = incidents
+            self.inputTokens = inputTokens
+            self.outputTokens = outputTokens
+            self.costUsd = costUsd
+        }
     }
 
     public let users: Int
@@ -338,6 +354,25 @@ public struct AdminStats: Codable, Hashable, Sendable {
 public struct AdminUsersEnvelope: Codable, Sendable {
     public let users: [AdminUser]
     public let count: Int?
+}
+
+// MARK: - Apple session
+
+public struct AppleSession: Codable, Sendable {
+    public let token: String
+    public let email: String
+    public let name: String
+    public let expiresAt: String
+}
+
+public struct AppleAuthRequest: Codable, Sendable {
+    public let identityToken: String
+    public let name: String?
+
+    public init(identityToken: String, name: String?) {
+        self.identityToken = identityToken
+        self.name = name
+    }
 }
 
 public struct NotificationBulkDelete: Codable, Sendable {
@@ -438,6 +473,14 @@ public struct IncidentEnvelope: Codable, Sendable {
     public let incidents: [Incident]
 }
 
+public struct IncidentBulkDelete: Codable, Sendable {
+    public let ids: [String]
+
+    public init(ids: [String]) {
+        self.ids = ids
+    }
+}
+
 public struct Ban: Codable, Hashable, Sendable, Identifiable {
     public var id: String { "\(type)-\(value)" }
 
@@ -503,10 +546,15 @@ public enum ISODate {
     /// `Sendable` value type, so it is safe to share (unlike `ISO8601DateFormatter`).
     public static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     static let plain = Date.ISO8601FormatStyle()
+    /// Admin series rows are calendar days, `2026-12-08`, not instants. Without
+    /// this the axis labels of every chart parsed to nothing.
+    static let dateOnly = Date.ISO8601FormatStyle().year().month().day()
 
-    /// Accepts both the fractional (server) and the plain (older rows) form.
+    /// Accepts both the fractional (server) and the plain (older rows) form,
+    /// and the day-only form used by the usage series.
     public static func parse(_ value: String) -> Date? {
         if let date = try? fractional.parse(value) { return date }
-        return try? plain.parse(value)
+        if let date = try? plain.parse(value) { return date }
+        return try? dateOnly.parse(value)
     }
 }

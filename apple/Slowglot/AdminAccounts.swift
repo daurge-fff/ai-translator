@@ -33,12 +33,16 @@ enum AdminModerationTarget: Identifiable, Hashable {
 struct AdminUserRow: View {
     let user: AdminUser
 
+    @ScaledMetric(relativeTo: .subheadline) private var avatarSide: CGFloat = 38
+
     var body: some View {
         HStack(spacing: 12) {
             Text(user.initials)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.tint)
-                .frame(width: 38, height: 38)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(width: avatarSide, height: avatarSide)
                 .background(.tint.opacity(0.14), in: .circle)
                 .accessibilityHidden(true)
 
@@ -418,27 +422,27 @@ struct AdminMessageForm: View {
 struct AdminStatTile: View {
     let value: String
     let label: String
-    let symbol: String
     let tint: Color
 
     var body: some View {
-        GroupBox {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(value)
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
-                Spacer(minLength: 0)
-                Image(systemName: symbol)
-                    .font(.footnote)
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 2)
-        } label: {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value)
+                .font(.title2.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Text(label)
-                .font(.caption)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.fill.quaternary.opacity(0.55), in: .rect(cornerRadius: 14))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(tint)
+                .frame(width: 3)
+                .padding(.vertical, 12)
         }
     }
 }

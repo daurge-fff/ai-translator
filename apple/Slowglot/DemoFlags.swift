@@ -66,6 +66,16 @@ enum DemoFlags {
         return nil
         #endif
     }
+
+    /// `-adminSection blocked` — opens Admin with the incident log at the top,
+    /// for screenshots and for working on that section (DEBUG only).
+    static var adminSection: String? {
+        #if DEBUG
+        return value(after: "-adminSection") ?? UserDefaults.standard.string(forKey: "demo.adminSection")
+        #else
+        return nil
+        #endif
+    }
     /// `-dictationDemo` — shows the recording bar with synthetic levels, so the
     /// animation can be inspected without a microphone (DEBUG only).
     static var dictationDemo: Bool {

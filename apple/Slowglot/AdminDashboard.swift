@@ -18,39 +18,56 @@ struct AdminSeriesPoint: Identifiable, Hashable {
 /// A compact, shared chart style for the admin dashboard: an area under a line,
 /// no y-axis, a few date labels. The same numbers are rendered into the share
 /// card, so what is shared matches what is on screen.
+///
+/// A count of discrete events is drawn as bars: a smoothed line between whole
+/// numbers invents peaks between the days that never happened.
 struct AdminMetricChart: View {
+    enum Style { case line, bar }
+
     let points: [AdminSeriesPoint]
     var tint: Color = .accentColor
+    var style: Style = .line
 
     var body: some View {
         Chart(points) { point in
-            AreaMark(
-                x: .value("Day", point.id),
-                y: .value("Value", point.value)
-            )
-            .foregroundStyle(
-                LinearGradient(
-                    colors: [tint.opacity(0.42), tint.opacity(0.02)],
-                    startPoint: .top,
-                    endPoint: .bottom
+            if style == .bar {
+                BarMark(
+                    x: .value("Day", point.id),
+                    y: .value("Value", point.value),
+                    width: .fixed(14)
                 )
-            )
+                .foregroundStyle(tint.gradient)
+                .cornerRadius(4)
+            } else {
+                AreaMark(
+                    x: .value("Day", point.id),
+                    y: .value("Value", point.value)
+                )
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [tint.opacity(0.42), tint.opacity(0.02)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
 
-            LineMark(
-                x: .value("Day", point.id),
-                y: .value("Value", point.value)
-            )
-            .foregroundStyle(tint)
-            .interpolationMethod(.catmullRom)
-            .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                LineMark(
+                    x: .value("Day", point.id),
+                    y: .value("Value", point.value)
+                )
+                .foregroundStyle(tint)
+                .interpolationMethod(.catmullRom)
+                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            }
         }
+        .chartXScale(domain: 0...Double(max(points.count - 1, 1)))
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { value in
                 AxisValueLabel {
                     if let index = value.as(Int.self), points.indices.contains(index) {
                         Text(points[index].label)
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 AxisTick().foregroundStyle(.clear)
@@ -58,33 +75,47 @@ struct AdminMetricChart: View {
             }
         }
         .chartYAxis(.hidden)
+        .chartPlotStyle { plot in
+            // Bars sit on the plot baseline; without a little air the date
+            // labels touch their feet.
+            plot.padding(.bottom, style == .bar ? 10 : 0)
+        }
         .frame(height: 150)
         .accessibilityLabel("Chart")
     }
 }
 
-/// Horizontal bars for a distribution (blocked-attempt families, severities).
-struct AdminDistributionChart: View {
+/// Family counts as compact chips. A bar chart of equal values reads as four
+/// horizontal rules; a chip carries the name and the count without pretending
+/// the bars encode a magnitude.
+struct AdminFamilyChips: View {
     let rows: [(name: String, count: Int)]
     var tint: Color = .orange
 
     var body: some View {
-        Chart(rows, id: \.name) { row in
-            BarMark(
-                x: .value("Count", row.count),
-                y: .value("Name", row.name)
-            )
-            .foregroundStyle(tint.gradient)
-            .cornerRadius(3)
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis {
-            AxisMarks { _ in
-                AxisValueLabel()
-                    .font(.caption2)
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 150), spacing: 8)],
+            alignment: .leading,
+            spacing: 8
+        ) {
+            ForEach(rows, id: \.name) { row in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(tint)
+                        .frame(width: 6, height: 6)
+                    Text(row.name)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(row.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(.fill.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
             }
         }
-        .frame(height: max(80, CGFloat(rows.count) * 28))
     }
 }
 
@@ -202,12 +233,16 @@ struct AdminShareCard: View {
 /// depend on the operator's current theme.
 struct AdminShareButton<Card: View>: View {
     let filename: String
+    var compact: Bool = false
+    var size: CGFloat = 30
     let card: () -> Card
 
     @State private var file: ShareFile?
 
-    init(filename: String, @ViewBuilder card: @escaping () -> Card) {
+    init(filename: String, compact: Bool = false, size: CGFloat = 30, @ViewBuilder card: @escaping () -> Card) {
         self.filename = filename
+        self.compact = compact
+        self.size = size
         self.card = card
     }
 
@@ -223,12 +258,21 @@ struct AdminShareButton<Card: View>: View {
             file = ShareFile(url: url)
             #endif
         } label: {
-            Image(systemName: "square.and.arrow.up")
-                .font(.footnote.weight(.semibold))
+            if compact {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: size, height: size)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .contentShape(.circle)
+            } else {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.footnote.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+            }
         }
-        .buttonStyle(.glass)
-        .tint(.primary)
-        .controlSize(.small)
+        .buttonStyle(.plain)
         .accessibilityLabel("Share")
         #if os(iOS)
         .sheet(item: $file) { file in
@@ -301,6 +345,27 @@ struct AdminOverviewSection: View {
 
     private var series: [AdminStats.Day] { stats?.series ?? [] }
 
+    private var delta: (text: String, up: Bool)? {
+        guard series.count >= 2 else { return nil }
+        let today = series[series.count - 1].translations
+        let previous = series[series.count - 2].translations
+        guard previous > 0 else { return nil }
+        let change = (Double(today) - Double(previous)) / Double(previous) * 100
+        return ("\(change >= 0 ? "+" : "")\(Int(change.rounded()))%", change >= 0)
+    }
+
+    private var averageTokens: String {
+        guard let total = stats?.totalTokens, let translations = stats?.translations, translations > 0 else {
+            return "—"
+        }
+        return compact(total / translations)
+    }
+
+    private var todayTranslations: String {
+        guard let last = series.last else { return "—" }
+        return last.translations.formatted()
+    }
+
     private var points: [AdminSeriesPoint] {
         series.enumerated().map { index, day in
             AdminSeriesPoint(id: index, label: shortDay(day.date), value: value(day, metric: metric))
@@ -316,11 +381,29 @@ struct AdminOverviewSection: View {
         }
     }
 
+    private var metricValue: String {
+        switch metric {
+        case .translations:
+            stats?.translations.formatted() ?? "—"
+        case .input:
+            compact(stats?.inputTokens)
+        case .output:
+            compact(stats?.outputTokens)
+        case .blocked:
+            stats?.incidents.formatted() ?? "\(incidents.count)"
+        }
+    }
+
     var body: some View {
         Section {
             hero
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             tokensGrid
-            chartCard
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
         } header: {
             Text("Overview")
         }
@@ -328,30 +411,79 @@ struct AdminOverviewSection: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(stats?.translations.formatted() ?? "—")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                        .monospacedDigit()
-                    Text("Translations")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                // The metric is the one control that changes the whole card, so
+                // it reads as a chip rather than blue link text.
+                Menu {
+                    Picker("Metric", selection: $metric) {
+                        ForEach(Metric.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(metric.rawValue)
+                            .font(.subheadline.weight(.semibold))
+                        // A menu draws its own chevron on macOS; adding ours
+                        // would leave two on the same chip.
+                        #if os(iOS)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.semibold))
+                        #endif
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(.fill.quaternary, in: .capsule)
+                    .contentShape(.capsule)
                 }
+                .accessibilityLabel("Metric")
+                .tint(.secondary)
+
                 Spacer(minLength: 8)
-                AdminShareButton(filename: "translations") {
+
+                AdminShareButton(filename: "overview-\(metric.rawValue.lowercased())") {
                     AdminShareCard(
-                        eyebrow: "All time",
-                        value: stats?.translations.formatted() ?? "—",
-                        title: "Translations",
+                        eyebrow: "Last 14 days",
+                        value: totalForMetric,
+                        title: metric.rawValue,
                         subtitle: "Across \(stats?.users ?? users.count) accounts",
-                        symbol: "character.bubble.fill",
-                        tint: .teal,
+                        symbol: "chart.bar.xaxis",
+                        tint: tint(for: metric),
                         points: points
                     )
                 }
             }
 
-            AdminMetricChart(points: points, tint: .teal)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(metricValue)
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+
+                HStack(spacing: 8) {
+                    Text("All time")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                    if metric == .translations, let delta {
+                        HStack(spacing: 3) {
+                            Image(systemName: delta.up ? "arrow.up.right" : "arrow.down.right")
+                            Text(delta.text)
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(delta.up ? .green : .red)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background((delta.up ? Color.green : Color.red).opacity(0.14), in: .capsule)
+                        .accessibilityLabel("Today \(delta.text) versus yesterday")
+                    }
+                }
+            }
+
+            AdminMetricChart(points: points, tint: tint(for: metric))
                 .frame(height: 120)
                 .opacity(points.isEmpty ? 0 : 1)
                 .overlay {
@@ -371,13 +503,14 @@ struct AdminOverviewSection: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            .padding(.top, 8)
         }
         .padding(16)
         .background {
             RoundedRectangle(cornerRadius: 20)
                 .fill(
                     LinearGradient(
-                        colors: [Color.teal.opacity(0.16), Color.teal.opacity(0.03)],
+                        colors: [tint(for: metric).opacity(0.16), tint(for: metric).opacity(0.03)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -391,117 +524,16 @@ struct AdminOverviewSection: View {
 
     private var tokensGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            shareableTile(
-                value: compact(stats?.inputTokens),
-                label: "Input tokens",
-                symbol: "arrow.down.left",
-                tint: .blue,
-                filename: "input-tokens",
-                chartPoints: tokenPoints(\.inputTokens)
-            )
-            shareableTile(
-                value: compact(stats?.outputTokens),
-                label: "Output tokens",
-                symbol: "arrow.up.right",
-                tint: .purple,
-                filename: "output-tokens",
-                chartPoints: tokenPoints(\.outputTokens)
-            )
-            shareableTile(
+            AdminStatTile(value: compact(stats?.inputTokens), label: "Input tokens", tint: .blue)
+            AdminStatTile(value: compact(stats?.outputTokens), label: "Output tokens", tint: .purple)
+            AdminStatTile(
                 value: stats?.costUsd.map { $0.formatted(.currency(code: "USD")) } ?? "—",
                 label: "Estimated cost",
-                symbol: "dollarsign.circle.fill",
-                tint: .green,
-                filename: "cost",
-                chartPoints: costPoints
+                tint: .green
             )
-            shareableTile(
-                value: "\(stats?.activeBans ?? bans.count)",
-                label: "Active bans",
-                symbol: "nosign",
-                tint: .red,
-                filename: "bans",
-                chartPoints: []
-            )
-        }
-    }
-
-    private func shareableTile(
-        value: String,
-        label: String,
-        symbol: String,
-        tint: Color,
-        filename: String,
-        chartPoints: [AdminSeriesPoint]
-    ) -> some View {
-        ZStack(alignment: .topTrailing) {
-            AdminStatTile(value: value, label: label, symbol: symbol, tint: tint)
-            AdminShareButton(filename: filename) {
-                AdminShareCard(
-                    eyebrow: "Last 14 days",
-                    value: value,
-                    title: label,
-                    subtitle: "Slowglot usage",
-                    symbol: symbol,
-                    tint: tint,
-                    points: chartPoints
-                )
-            }
-            .padding(6)
-        }
-    }
-
-    private var chartCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Picker("Metric", selection: $metric) {
-                    ForEach(Metric.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                AdminShareButton(filename: "chart-\(metric.rawValue.lowercased())") {
-                    AdminShareCard(
-                        eyebrow: "Last 14 days",
-                        value: totalForMetric,
-                        title: metric.rawValue,
-                        subtitle: "Slowglot in numbers",
-                        symbol: "chart.bar.xaxis",
-                        tint: tint(for: metric),
-                        points: points
-                    )
-                }
-            }
-
-            AdminMetricChart(points: points, tint: tint(for: metric))
-                .opacity(points.isEmpty ? 0 : 1)
-                .overlay {
-                    if points.isEmpty {
-                        Text("No usage data yet. The current server reports tokens; an older one does not.")
-                            .font(.footnote)
-                            .foregroundStyle(.tertiary)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-            Text("Last 14 days · \(totalForMetric) \(metric.rawValue.lowercased())")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(14)
-        .background(.fill.quaternary.opacity(0.45), in: .rect(cornerRadius: 18))
-    }
-
-    private func tokenPoints(_ keyPath: KeyPath<AdminStats.Day, Int?>) -> [AdminSeriesPoint] {
-        series.enumerated().map { index, day in
-            AdminSeriesPoint(id: index, label: shortDay(day.date), value: Double(day[keyPath: keyPath] ?? 0))
-        }
-    }
-
-    private var costPoints: [AdminSeriesPoint] {
-        series.enumerated().map { index, day in
-            AdminSeriesPoint(id: index, label: shortDay(day.date), value: day.costUsd ?? 0)
+            AdminStatTile(value: "\(stats?.activeBans ?? bans.count)", label: "Active bans", tint: .red)
+            AdminStatTile(value: todayTranslations, label: "Translations today", tint: .orange)
+            AdminStatTile(value: "\(averageTokens) tok", label: "Avg / translation", tint: .indigo)
         }
     }
 
@@ -689,7 +721,7 @@ struct AdminBlockedSummaryContent: View {
                 }
             }
 
-            AdminMetricChart(points: points, tint: .orange)
+            AdminMetricChart(points: points, tint: .orange, style: .bar)
                 .frame(height: 120)
 
             if !severities.isEmpty {
@@ -708,27 +740,20 @@ struct AdminBlockedSummaryContent: View {
             }
 
             if !families.isEmpty {
-                HStack {
-                    Text("What was refused")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    AdminShareButton(filename: "blocked-families") {
-                        AdminShareCard(
-                            eyebrow: "Breakdown",
-                            value: "\(incidents.count)",
-                            title: "Blocked attempts",
-                            subtitle: families.map { "\($0.name) \($0.count)" }.joined(separator: " · "),
-                            symbol: "list.bullet.rectangle",
-                            tint: .orange
-                        )
-                    }
-                }
+                Text("What was refused")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
 
-                AdminDistributionChart(rows: families, tint: .orange)
+                AdminFamilyChips(rows: families, tint: .orange)
             }
         }
-        .padding(.vertical, 4)
+        .padding(16)
+        .background(.fill.quaternary.opacity(0.45), in: .rect(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(.separator.opacity(0.35), lineWidth: 0.5)
+        }
     }
 
     private func shortDay(_ iso: String) -> String {

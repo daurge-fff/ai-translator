@@ -151,6 +151,16 @@ final class SlowglotKitTests: XCTestCase {
         XCTAssertNotNil(ISODate.parse(value.timestamp))
     }
 
+    func testDayOnlySeriesDateParses() throws {
+        // Admin usage series are calendar days; a full-ISO parser returns nil
+        // and the chart axis silently loses every label.
+        let date = try XCTUnwrap(ISODate.parse("2026-12-08"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        XCTAssertEqual(calendar.component(.day, from: date), 8)
+        XCTAssertEqual(calendar.component(.month, from: date), 12)
+    }
+
     func testBanStatusWithoutReasonStillParses() throws {
         let json = #"{"banned":false}"#.data(using: .utf8)!
         let value = try JSONDecoder().decode(BanStatus.self, from: json)
