@@ -169,6 +169,32 @@ public final class AuthSession {
 
     public var currentToken: String? { idToken }
 
+    /// Pulls the name and the picture the server kept for this account.
+    ///
+    /// The Google picture arrives only inside an ID token, and a restored
+    /// session has no token of its own, so without this a device that signed in
+    /// months ago keeps showing initials forever. Failure is silent: the stored
+    /// profile is still valid.
+    public func refreshProfile() async {
+        guard case .signedIn(var profile) = state else { return }
+        guard let remote = try? await api.me() else { return }
+
+        var changed = false
+        if !remote.name.isEmpty, remote.name != profile.displayName {
+            profile.displayName = remote.name
+            changed = true
+        }
+        if !remote.avatar.isEmpty,
+           let url = URL(string: remote.avatar),
+           url != profile.avatarURL {
+            profile.avatarURL = url
+            changed = true
+        }
+        guard changed else { return }
+        persist(profile)
+        state = .signedIn(profile)
+    }
+
     // MARK: Sign in / out
 
     /// Runs the Google flow. Returns nil on success or a message for the UI.

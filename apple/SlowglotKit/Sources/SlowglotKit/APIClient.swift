@@ -165,6 +165,12 @@ public actor APIClient {
         try await request("GET", "/api/ban/status")
     }
 
+    /// Name and picture for the signed-in account. The picture has to come from
+    /// the server: a restored session has no Google token to read it from.
+    public func me() async throws -> AccountProfile {
+        try await request("GET", "/api/auth/me")
+    }
+
     public func notifications() async throws -> [AppNotification] {
         let envelope: NotificationsEnvelope = try await request("GET", "/api/notifications")
         return envelope.notifications.sorted { $0.createdAt > $1.createdAt }

@@ -239,6 +239,8 @@ public struct AdminUser: Codable, Hashable, Sendable, Identifiable {
     public let email: String
     public let deviceId: String
     public let name: String
+    /// Provider picture, empty for accounts whose provider never sent one.
+    public let avatar: String?
     public let lastSeen: String
     public let translations: Int
     public let incidents: Int
@@ -254,6 +256,7 @@ public struct AdminUser: Codable, Hashable, Sendable, Identifiable {
         email: String,
         deviceId: String,
         name: String,
+        avatar: String? = nil,
         lastSeen: String,
         translations: Int,
         incidents: Int,
@@ -266,6 +269,7 @@ public struct AdminUser: Codable, Hashable, Sendable, Identifiable {
         self.email = email
         self.deviceId = deviceId
         self.name = name
+        self.avatar = avatar
         self.lastSeen = lastSeen
         self.translations = translations
         self.incidents = incidents
@@ -354,6 +358,16 @@ public struct AdminStats: Codable, Hashable, Sendable {
 public struct AdminUsersEnvelope: Codable, Sendable {
     public let users: [AdminUser]
     public let count: Int?
+}
+
+/// The account behind the current token. The avatar is stored by the server
+/// because it only arrives inside a Google ID token, which a restored session
+/// no longer has.
+public struct AccountProfile: Codable, Sendable {
+    public let email: String
+    public let name: String
+    public let avatar: String
+    public let isAdmin: Bool
 }
 
 // MARK: - Apple session

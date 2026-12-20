@@ -37,14 +37,7 @@ struct AdminUserRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(user.initials)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .frame(width: avatarSide, height: avatarSide)
-                .background(.tint.opacity(0.14), in: .circle)
-                .accessibilityHidden(true)
+            avatar
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -92,6 +85,37 @@ struct AdminUserRow: View {
         .padding(.vertical, 3)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+
+    /// The provider picture when the account has one, initials otherwise. Both
+    /// fill the same circle, so a list of mixed accounts still lines up.
+    private var avatar: some View {
+        Group {
+            if let raw = user.avatar, !raw.isEmpty, let url = URL(string: raw) {
+                AsyncImage(url: url) { phase in
+                    if case .success(let image) = phase {
+                        image.resizable().scaledToFill()
+                    } else {
+                        initials
+                    }
+                }
+            } else {
+                initials
+            }
+        }
+        .frame(width: avatarSide, height: avatarSide)
+        .clipShape(.circle)
+        .accessibilityHidden(true)
+    }
+
+    private var initials: some View {
+        Text(user.initials)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.tint)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.tint.opacity(0.14))
     }
 
     private func badge(_ title: String, tint: Color) -> some View {

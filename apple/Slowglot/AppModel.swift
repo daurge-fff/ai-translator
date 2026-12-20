@@ -113,6 +113,12 @@ final class AppModel {
         refreshStrings()
 
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-sharePreview") {
+            writeSharePreviews()
+        }
+        #endif
+
+        #if DEBUG
         // `-demoSession` (scheme argument or `open --args -demoSession`) skips
         // Google so the UI can be worked on offline. Release builds have no
         // such path.
@@ -145,6 +151,49 @@ final class AppModel {
         await refreshServerState()
     }
 
+    #if DEBUG
+    /// `-sharePreview` writes both share cards to the temporary directory and
+    /// prints their paths. Design work on the exported image needs the real
+    /// renderer, not a preview of one.
+    func writeSharePreviews() {
+        let points = (0..<14).map { index in
+            AdminSeriesPoint(id: index, label: "\(index + 6) Dec", value: Double(20 + index * 9))
+        }
+        let overview = AdminShareCard(
+            eyebrow: "Last 14 days",
+            value: "1,873",
+            title: "Translations",
+            subtitle: "Across 12 accounts",
+            tint: .teal,
+            badge: "+16%",
+            points: points,
+            stats: [
+                AdminShareStat(label: "Input", value: "225K"),
+                AdminShareStat(label: "Output", value: "64K"),
+                AdminShareStat(label: "Cost", value: "US$0.12"),
+                AdminShareStat(label: "Accounts", value: "12"),
+            ]
+        )
+        let blocked = AdminShareCard(
+            eyebrow: "Last 14 days",
+            value: "37",
+            title: "Blocked attempts",
+            subtitle: "Requests refused before the model",
+            tint: .orange,
+            points: points.map { AdminSeriesPoint(id: $0.id, label: $0.label, value: $0.value / 8) },
+            stats: [
+                AdminShareStat(label: "Critical", value: "4", tint: .red),
+                AdminShareStat(label: "High", value: "9", tint: .orange),
+                AdminShareStat(label: "Medium", value: "14", tint: .yellow),
+                AdminShareStat(label: "Low", value: "10", tint: .blue),
+            ],
+            style: .bar
+        )
+        _ = renderShareImage(overview.frame(width: 1080, height: 1350), name: "share-overview")
+        _ = renderShareImage(blocked.frame(width: 1080, height: 1350), name: "share-blocked")
+    }
+    #endif
+
     func didSignIn() async {
         await api.setIDToken(auth.currentToken)
         await refreshServerState()
@@ -160,10 +209,12 @@ final class AppModel {
     func refreshServerState() async {
         async let banStatus = try? api.banStatus()
         async let inbox = try? api.notifications()
+        async let account = auth.refreshProfile()
         ban = (await banStatus) ?? .clear
         // A failed read keeps the last known inbox: the badge should not vanish
         // because the network blinked.
         if let inbox = await inbox { notifications = inbox }
+        await account
         await checkServer()
     }
 
