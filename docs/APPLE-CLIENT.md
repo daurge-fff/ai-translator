@@ -233,7 +233,10 @@ leave it on screen forever.
 
 The widget deliberately does not animate a waveform: that would require an
 update per frame and drain the battery. `NSSupportsLiveActivities` is in the app
-`Info.plist`; on macOS the controller is a no-op.
+`Info.plist`; on macOS the controller is a no-op. The app declares the `audio`
+background mode so a locked-screen dictation keeps recording and the timer keeps
+running; the microphone is only opened by an explicit press and the system
+indicator stays visible.
 
 ## Admin
 
@@ -247,6 +250,18 @@ An account row opens `AdminUserSheet`: block the account or the device with a
 reason, optional expiry and optional notification; send a one-off message; lift
 an existing ban. The overview uses `GroupBox` tiles and a Swift Charts bar chart
 for the last 14 days. The existing incident triage and ban list stay below.
+
+The overview now includes input and output tokens, estimated cost (only when the
+server has `DEPLOY_INPUT_USD_PER_MTOK` / `DEPLOY_OUTPUT_USD_PER_MTOK` rates),
+and a metric picker for translations, input, output and blocked attempts. Each
+tile and chart has a share button: `ImageRenderer` draws a 1080×1350 dark card
+and the system share sheet sends it as an image. The blocked-attempts section
+has its own 14-day chart, severity chips, a family distribution and a shareable
+card for each incident. Blocked attempts never reach the model, so token cost
+there is zero by definition and the UI says “Refused before the model”.
+
+Usage is a rolling in-memory window of 50 000 calls and resets on a server
+restart; it is not a billing ledger.
 
 ## Inbox and situations
 

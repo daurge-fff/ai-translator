@@ -14,7 +14,7 @@ picked up from `Slowglot/` automatically; `project.yml` needs no extra entry
 | Item | Value | Source |
 |------|-------|--------|
 | Marketing version | `4.0.0` | `project.yml` → `MARKETING_VERSION` |
-| Build number | `36` | `project.yml` → `CURRENT_PROJECT_VERSION` |
+| Build number | `40` | `project.yml` → `CURRENT_PROJECT_VERSION` |
 | Bundle identifier | `top.clearn.slowglot` | `project.yml` → `PRODUCT_BUNDLE_IDENTIFIER` |
 | Tests bundle | `top.clearn.slowglot.tests` | `project.yml` |
 | Team | `JY5KS2PKK2` | `project.yml` → `DEVELOPMENT_TEAM` |
@@ -27,6 +27,8 @@ picked up from `Slowglot/` automatically; `project.yml` needs no extra entry
 | Languages | 218 catalogue entries plus Auto; search by English name, native name or code | `Language.swift` |
 | Share extension | `top.clearn.slowglot.share`; selected text appears as “Translate” in the share sheet and opens `slowglot://translate?text=…` | `SlowglotShare/`, `Info.plist` |
 | Live Activity | `top.clearn.slowglot.widgets`; dictation appears in the Dynamic Island and on the Lock Screen | `SlowglotWidgets/`, `Shared/` |
+| Token accounting | input/output tokens per translation, optional cost from `DEPLOY_*_USD_PER_MTOK`; in-memory ring of 50 000 calls, resets on restart | `server-rust/src/store.rs`, `provider.rs` |
+| Admin sharing | each overview tile, the 14-day chart, the blocked-attempts summary and a single incident render as a 1080×1350 PNG through `ImageRenderer` and the system share sheet | `AdminDashboard.swift` |
 | Privacy policy (in code) | `https://vitiaz.dev/privacy.html` | `LegalDocument.link` |
 | Terms | `https://vitiaz.dev/terms.html` | `LegalDocument.link` |
 | Contact address | `daurge@duck.com` | `Legal.controller` |
@@ -318,10 +320,11 @@ project today, so their absence cannot fail validation.
 - A home-screen widget beyond the Live Activity (the widget target currently
   ships only `DictationLiveActivity`).
 - App Intents / Shortcuts (no `AppIntents` package, no `AppShortcutsProvider`).
-- Background dictation: the app does not declare the audio background mode, so
-  the microphone stops when the app leaves the foreground. The Live Activity is
-  visible while recording and for the short audio tail after backgrounding; it
-  expires after five minutes if the app is killed.
+- Background dictation: the app declares the `audio` background mode so a
+  locked-screen dictation keeps recording and the Live Activity timer stays
+  live. Review notes must say the microphone is only active after an explicit
+  mic press and that the indicator stays visible. If review objects, remove the
+  `UIBackgroundModes` entry and the activity ends when the app backgrounds.
 
 Ship these as 4.1+ with their own review notes. None of them is needed for a
 complete first release: translation, history sync, situations, appearance and

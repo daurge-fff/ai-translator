@@ -28,6 +28,10 @@
 	<false/>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictate the text you want to translate instead of typing it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

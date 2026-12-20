@@ -28,7 +28,7 @@ struct DictationLiveActivity: Widget {
 
                 Spacer(minLength: 8)
 
-                Text(context.attributes.startedAt, style: .timer)
+                Text(timerInterval: context.attributes.startedAt...Date.distantFuture, countsDown: false)
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -46,7 +46,7 @@ struct DictationLiveActivity: Widget {
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.attributes.startedAt, style: .timer)
+                    Text(timerInterval: context.attributes.startedAt...Date.distantFuture, countsDown: false)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -63,7 +63,7 @@ struct DictationLiveActivity: Widget {
                 Image(systemName: "mic.fill")
                     .foregroundStyle(.tint)
             } compactTrailing: {
-                Text(context.attributes.startedAt, style: .timer)
+                Text(timerInterval: context.attributes.startedAt...Date.distantFuture, countsDown: false)
                     .font(.caption2.monospacedDigit())
             } minimal: {
                 Image(systemName: "mic.fill")
