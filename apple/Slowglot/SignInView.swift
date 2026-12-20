@@ -13,44 +13,67 @@ struct SignInView: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var error: String?
 
     @State private var document: LegalDocument?
     @State private var appeared = false
+    @State private var sample = 0
+    @State private var appleNote = false
 
     private var strings: Strings { model.strings }
 
-    /// Flags shown under the pitch: the four regional variants of English, which
-    /// is the feature this app has and other translators do not.
-    private let flags = ["🇺🇸", "🇬🇧", "🇦🇺", "🇨🇦", "🇲🇽", "🇧🇷", "🇩🇪", "🇯🇵", "🇰🇷", "🇫🇷"]
+    /// What the login screen demonstrates: a request as a visitor would say it,
+    /// and the answer in the region's own English. Latin script throughout —
+    /// the demo should read to anyone, not just to the person who built it.
+    private let samples: [Sample] = [
+        Sample(flag: "🇪🇸", text: "¿Dónde está la farmacia más cercana?",
+               answer: "Where's the nearest pharmacy?", answerFlag: "🇺🇸"),
+        Sample(flag: "🇫🇷", text: "Pourriez-vous parler un peu plus lentement ?",
+               answer: "Could you speak a little slower?", answerFlag: "🇬🇧"),
+        Sample(flag: "🇩🇪", text: "Ich hätte gern einen Tisch für zwei.",
+               answer: "I'd like a table for two.", answerFlag: "🇦🇺"),
+    ]
+
+    private struct Sample: Sendable {
+        let flag: String
+        let text: String
+        let answer: String
+        let answerFlag: String
+    }
+
+    private var current: Sample { samples[sample % samples.count] }
 
     var body: some View {
         ZStack {
             background
 
-            ScrollView {
-                VStack(spacing: 0) {
-                    mark
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                    header
+                        .padding(.top, 26)
+                        .opacity(appeared ? 1 : 0)
+                        .offset(y: appeared ? 0 : 12)
+
+                    demo
                         .padding(.top, 32)
                         .opacity(appeared ? 1 : 0)
-                        .scaleEffect(appeared ? 1 : 0.92)
-
-                    pitch
-                        .padding(.top, 28)
-                        .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 10)
+                        .offset(y: appeared ? 0 : 18)
 
                     actions
-                        .padding(.top, 34)
+                        .padding(.top, 30)
                         .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 14)
+                        .offset(y: appeared ? 0 : 22)
                 }
-                .frame(maxWidth: 400)
-                .padding(.horizontal, 26)
-                .padding(.bottom, 24)
-                .frame(maxWidth: .infinity)
+                    .frame(maxWidth: 380)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: proxy.size.height, alignment: .center)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .sheet(item: $document) { doc in
             NavigationStack {
@@ -66,68 +89,62 @@ struct SignInView: View {
             Text(error ?? "")
         }
         .onAppear {
-            withAnimation(.smooth(duration: 0.6)) { appeared = true }
+            withAnimation(.smooth(duration: 0.55)) { appeared = true }
+        }
+        .task {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4.2))
+                guard !Task.isCancelled else { return }
+                withAnimation(.smooth(duration: 0.5)) {
+                    sample = (sample + 1) % samples.count
+                }
+            }
         }
     }
 
     // MARK: Background
 
-    /// The accent as a light wash from the top, fading into the page colour. It
-    /// gives the screen a direction without drawing a shape.
+    /// A single quiet gradient. Nothing moves: the screen has one job, and a
+    /// drifting light behind it competes with the only thing to read.
     private var background: some View {
         ZStack {
             Color.slowglotCanvas
+
             LinearGradient(
-                colors: [preferences.tint.opacity(0.18), preferences.tint.opacity(0.04), .clear],
+                colors: [
+                    preferences.tint.opacity(colorScheme == .dark ? 0.28 : 0.16),
+                    preferences.tint.opacity(0.04),
+                    .clear,
+                ],
                 startPoint: .top,
                 endPoint: .center
             )
+            .ignoresSafeArea()
         }
         .ignoresSafeArea()
     }
 
-    // MARK: Mark
+    // MARK: Header
 
-    /// The app's own icon, masked to a circle, with a soft contact shadow.
-    ///
-    /// It is the same image the home screen shows, so the first screen and the
-    /// icon someone tapped are visibly the same app. `AppIcon` is addressable by
-    /// name without duplicating the asset.
-    private var mark: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [preferences.tint.opacity(0.20), preferences.tint.opacity(0.06)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 176, height: 176)
-                .blur(radius: 18)
-
+    private var header: some View {
+        VStack(spacing: 12) {
             Image("AppMark")
                 .resizable()
                 .interpolation(.high)
                 .scaledToFill()
-                .frame(width: 120, height: 120)
-                .clipShape(.rect(cornerRadius: 27, style: .continuous))
+                .frame(width: 76, height: 76)
+                .clipShape(.rect(cornerRadius: 18, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 27, style: .continuous)
-                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
                 }
-                .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
-        }
-        .accessibilityHidden(true)
-    }
+                .shadow(color: .black.opacity(0.22), radius: 14, y: 8)
+                .accessibilityHidden(true)
 
-    // MARK: Pitch
-
-    private var pitch: some View {
-        VStack(spacing: 18) {
-            VStack(spacing: 8) {
+            VStack(spacing: 5) {
                 Text(strings.signInTitle)
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .font(.system(.title, design: .rounded, weight: .bold))
 
                 Text(strings.signInSubtitle)
                     .font(.callout)
@@ -135,35 +152,110 @@ struct SignInView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            // Real flags. A claim about languages is weaker than showing them.
-            HStack(spacing: 6) {
-                ForEach(flags.prefix(6), id: \.self) { flag in
-                    Text(flag)
-                        .font(.title3)
-                }
-                Text("+200")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 2)
-            }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 14)
-            .background(.fill.quaternary, in: .capsule)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(strings.featureLanguages)
         }
+    }
+
+    // MARK: The demonstration
+
+    /// A small, honest picture of what the app does: the message as typed, the
+    /// answer as it comes back, and the situation arrow between them.
+    private var demo: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            bubble(
+                flag: current.flag,
+                text: current.text,
+                tinted: false
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(preferences.tint)
+                    .padding(7)
+                    .background(preferences.tint.opacity(0.14), in: .circle)
+
+                Rectangle()
+                    .fill(.separator.opacity(0.5))
+                    .frame(height: 0.5)
+
+                Text("situation · casual")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .accessibilityHidden(true)
+
+            bubble(
+                flag: current.answerFlag,
+                text: current.answer,
+                tinted: true
+            )
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(16)
+        .background(.regularMaterial, in: .rect(cornerRadius: 26))
+        .overlay {
+            RoundedRectangle(cornerRadius: 26)
+                .strokeBorder(.white.opacity(colorScheme == .dark ? 0.08 : 0.4), lineWidth: 0.5)
+        }
+        .animation(.smooth(duration: 0.45), value: sample)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(current.text) — \(current.answer)")
+    }
+
+    private func bubble(flag: String, text: String, tinted: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if !tinted {
+                Text(flag)
+                    .font(.callout)
+            }
+
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(tinted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+
+            if tinted {
+                Text(flag)
+                    .font(.callout)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background {
+            if tinted {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [preferences.tint, preferences.tint.opacity(0.78)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            } else {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(.fill.quaternary)
+            }
+        }
+        .id(text)
+        .transition(.blurReplace)
     }
 
     // MARK: Actions
 
     private var actions: some View {
-        VStack(spacing: 18) {
-            // Apple's own button, when the build can sign it. On a build without
-            // the capability there is no honest state for it to sit in, so the
-            // space goes to the one option that works.
-            if AppleSignIn.isAvailable {
-                appleButton
+        VStack(spacing: 14) {
+            appleButton
+
+            if appleNote, !AppleSignIn.isAvailable {
+                Text("Apple ID sign-in turns on when the app is built with the paid developer program. Everything else works now.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.blurReplace)
             }
 
             googleButton
@@ -173,39 +265,51 @@ struct SignInView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
 
             consentLine
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-
-            #if DEBUG
-            if !AppleSignIn.isAvailable {
-                Text("Sign in with Apple is built in but unsigned: a personal team cannot carry the capability.")
-                    .font(.caption2)
-                    .foregroundStyle(.quaternary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            #endif
         }
     }
 
-    /// The system button. Apple draws it, Apple's rules apply: the dark-mode
-    /// style is the outlined one so it does not read as a second solid white
-    /// pill above Google.
+    /// Apple's own button when the build carries the capability; an identical
+    /// pill when it does not, so the screen still shows the option instead of a
+    /// hole, and says what it needs rather than failing behind a system sheet.
+    @ViewBuilder
     private var appleButton: some View {
-        SignInWithAppleButton(.signIn) { request in
-            request.requestedScopes = [.fullName, .email]
-        } onCompletion: { result in
-            handleApple(result)
+        if AppleSignIn.isAvailable {
+            SignInWithAppleButton(.signIn) { request in
+                request.requestedScopes = [.fullName, .email]
+            } onCompletion: { result in
+                handleApple(result)
+            }
+            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+            .frame(height: 54)
+            .clipShape(.rect(cornerRadius: 14))
+            .disabled(model.auth.isSigningIn)
+            .accessibilityIdentifier("signInWithApple")
+        } else {
+            Button {
+                withAnimation(.smooth(duration: 0.3)) { appleNote.toggle() }
+                Haptics.selection()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "apple.logo")
+                        .font(.system(size: 19, weight: .medium))
+                    Text("Sign in with Apple")
+                        .font(.system(size: 19, weight: .semibold))
+                }
+                .foregroundStyle(colorScheme == .dark ? .black : .white)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(colorScheme == .dark ? .white : .black, in: .rect(cornerRadius: 14))
+                .contentShape(.rect(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Unavailable until the app is built with the paid developer program")
         }
-        .signInWithAppleButtonStyle(colorScheme == .dark ? .whiteOutline : .black)
-        .frame(height: 54)
-        .clipShape(.rect(cornerRadius: 14))
-        .disabled(model.auth.isSigningIn)
-        .accessibilityIdentifier("signInWithApple")
     }
 
     private var googleButton: some View {
@@ -231,16 +335,19 @@ struct SignInView: View {
                 }
 
                 Text(strings.signInWithGoogle)
-                    .fontWeight(.semibold)
+                    .font(.system(size: 19, weight: .semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 54)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(colorScheme == .dark ? .black : .white)
-        .background(colorScheme == .dark ? .white : .black, in: .rect(cornerRadius: 14))
+        .foregroundStyle(.primary)
+        .background {
+            RoundedRectangle(cornerRadius: 14)
+                .fill(colorScheme == .dark ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(.background))
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(.white.opacity(colorScheme == .dark ? 0 : 0.12), lineWidth: 0.5)
+                .strokeBorder(.separator.opacity(0.6), lineWidth: 0.5)
         }
         .disabled(model.auth.isSigningIn || !AuthSession.isAvailable)
         .opacity(AuthSession.isAvailable ? 1 : 0.5)
