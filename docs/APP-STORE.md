@@ -14,7 +14,7 @@ picked up from `Slowglot/` automatically; `project.yml` needs no extra entry
 | Item | Value | Source |
 |------|-------|--------|
 | Marketing version | `4.0.0` | `project.yml` → `MARKETING_VERSION` |
-| Build number | `19` | `project.yml` → `CURRENT_PROJECT_VERSION` |
+| Build number | `20` | `project.yml` → `CURRENT_PROJECT_VERSION` |
 | Bundle identifier | `top.clearn.slowglot` | `project.yml` → `PRODUCT_BUNDLE_IDENTIFIER` |
 | Tests bundle | `top.clearn.slowglot.tests` | `project.yml` |
 | Team | `JY5KS2PKK2` | `project.yml` → `DEVELOPMENT_TEAM` |

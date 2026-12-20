@@ -272,11 +272,11 @@ private struct HistoryRow: View {
 
             HStack(spacing: 4) {
                 if !record.sourceLanguage.flag.isEmpty { Text(record.sourceLanguage.flag) }
-                Text(record.sourceLanguage.name)
+                Text(record.sourceLanguage.displayName)
                 Image(systemName: "arrow.right")
                     .font(.caption2)
                 if !record.targetLanguage.flag.isEmpty { Text(record.targetLanguage.flag) }
-                Text(record.targetLanguage.name)
+                Text(record.targetLanguage.displayName)
                 Spacer(minLength: 8)
                 if showsTime {
                     Text(record.createdAt, format: .dateTime.hour().minute())

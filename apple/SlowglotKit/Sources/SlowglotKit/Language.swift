@@ -118,12 +118,32 @@ public struct Language: Identifiable, Hashable, Sendable, Codable {
         }
     }
 
-    /// A label that fits a control: the native name without its region when the
+    /// A label that fits a control: the native name without the region when the
     /// region is already obvious, otherwise the English name. "English (United
     /// States)" does not belong in a capsule next to another language.
     public var shortName: String {
         if isAuto { return name }
-        return nativeName.isEmpty ? name : nativeName
+        return nativeDisplayName.isEmpty ? displayName : nativeDisplayName
+    }
+
+    /// The name shown in pickers and capsules. The canonical variant drops the
+    /// region: the flag already says Portugal or the United States, and
+    /// "Português (Portugal)" next to a Portuguese flag is noise. Other variants
+    /// keep their region because that is the only thing separating them.
+    public var displayName: String {
+        switch code {
+        case "en-US": "English"
+        case "pt-PT": "Portuguese"
+        default: name
+        }
+    }
+
+    public var nativeDisplayName: String {
+        switch code {
+        case "en-US": "English"
+        case "pt-PT": "Português"
+        default: nativeName
+        }
     }
 }
 
@@ -160,12 +180,12 @@ public extension Language {
             Language(code: "cs", name: "Czech", nativeName: "Čeština", flag: "🇨🇿"),
             Language(code: "da", name: "Danish", nativeName: "Dansk", flag: "🇩🇰"),
             Language(code: "nl", name: "Dutch", nativeName: "Nederlands", flag: "🇳🇱"),
+            Language(code: "en-US", name: "English (United States)", nativeName: "English (US)", flag: "🇺🇸", regionalVariant: "US"),
             Language(code: "en-AU", name: "English (Australia)", nativeName: "English (AU)", flag: "🇦🇺", regionalVariant: "AU"),
             Language(code: "en-CA", name: "English (Canada)", nativeName: "English (CA)", flag: "🇨🇦", regionalVariant: "CA"),
             Language(code: "en-IN", name: "English (India)", nativeName: "English (IN)", flag: "🇮🇳", regionalVariant: "IN"),
             Language(code: "en-PH", name: "English (Philippines)", nativeName: "English (PH)", flag: "🇵🇭", regionalVariant: "PH"),
             Language(code: "en-UK", name: "English (United Kingdom)", nativeName: "English (UK)", flag: "🇬🇧", regionalVariant: "UK"),
-            Language(code: "en-US", name: "English (United States)", nativeName: "English (US)", flag: "🇺🇸", regionalVariant: "US"),
             Language(code: "et", name: "Estonian", nativeName: "Eesti", flag: "🇪🇪"),
             Language(code: "fil", name: "Filipino", nativeName: "Filipino", flag: "🇵🇭"),
             Language(code: "fi", name: "Finnish", nativeName: "Suomi", flag: "🇫🇮"),
@@ -204,9 +224,9 @@ public extension Language {
             Language(code: "no", name: "Norwegian", nativeName: "Norsk", flag: "🇳🇴"),
             Language(code: "fa", name: "Persian", nativeName: "فارسی", flag: "🇮🇷"),
             Language(code: "pl", name: "Polish", nativeName: "Polski", flag: "🇵🇱"),
+            Language(code: "pt-PT", name: "Portuguese (Portugal)", nativeName: "Português (Portugal)", flag: "🇵🇹"),
             Language(code: "pt-AO", name: "Portuguese (Angola)", nativeName: "Português (Angola)", flag: "🇦🇴", regionalVariant: "AO"),
             Language(code: "pt-BR", name: "Portuguese (Brazil)", nativeName: "Português (Brasil)", flag: "🇧🇷", regionalVariant: "BR"),
-            Language(code: "pt-PT", name: "Portuguese (Portugal)", nativeName: "Português (Portugal)", flag: "🇵🇹"),
             Language(code: "pa", name: "Punjabi", nativeName: "ਪੰਜਾਬੀ", flag: "🇮🇳"),
             Language(code: "ro", name: "Romanian", nativeName: "Română", flag: "🇷🇴"),
             Language(code: "ru", name: "Russian", nativeName: "Русский", flag: "🇷🇺"),

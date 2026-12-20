@@ -35,6 +35,23 @@ final class SlowglotKitTests: XCTestCase {
         XCTAssertTrue(german.matches("  "), "an empty query matches everything")
     }
 
+    func testTheCanonicalVariantComesFirstAndDropsItsRegion() {
+        let codes = Language.all.map(\.code)
+
+        // Portugal and the United States are the reference variants: they lead
+        // their group and their label is just the language, because the flag
+        // already names the country.
+        XCTAssertLessThan(codes.firstIndex(of: "pt-PT")!, codes.firstIndex(of: "pt-AO")!)
+        XCTAssertLessThan(codes.firstIndex(of: "pt-PT")!, codes.firstIndex(of: "pt-BR")!)
+        XCTAssertLessThan(codes.firstIndex(of: "en-US")!, codes.firstIndex(of: "en-AU")!)
+
+        XCTAssertEqual(Language.named("pt-PT")?.displayName, "Portuguese")
+        XCTAssertEqual(Language.named("pt-PT")?.shortName, "Português")
+        XCTAssertEqual(Language.named("pt-BR")?.displayName, "Portuguese (Brazil)")
+        XCTAssertEqual(Language.named("en-US")?.displayName, "English")
+        XCTAssertEqual(Language.named("en-UK")?.displayName, "English (United Kingdom)")
+    }
+
     // MARK: Decoding
 
     func testTranslationDecodesTheServerShape() throws {

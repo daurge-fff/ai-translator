@@ -62,7 +62,15 @@ reads as native:
 - Sheets use `.presentationDetents([.medium, .large])`; on iOS 26 they float as
   glass without extra work.
 - No `frame(height:)` on controls. If a control needs a size, the system style is
-  wrong.
+  wrong. Every icon button still gets a 44-point minimum hit target, even when
+  the glyph itself is smaller; on a phone that is the difference between a
+  control and a decoration.
+- Language labels use `displayName` / `nativeDisplayName`, not the raw stored
+  name. The canonical variant of a language leads its group and drops the
+  region from the label — "Portuguese" with the Portuguese flag, then
+  "Portuguese (Angola)", "Portuguese (Brazil)"; the same for English. The raw
+  `name` stays unchanged so history labels written by older builds still
+  resolve.
 
 ## SlowglotKit
 
@@ -105,7 +113,7 @@ xcrun devicectl device process launch --device <UDID> top.clearn.slowglot \
 ## Tests
 
 ```bash
-cd apple/SlowglotKit && swift test          # 23 tests: wire format, store, keychain, languages, notifications
+cd apple/SlowglotKit && swift test          # 24 tests: wire format, store, keychain, languages, notifications
 cd apple && xcodebuild -project Slowglot.xcodeproj -scheme Slowglot \
   -destination 'platform=macOS' test        # 25 tests: app state, preferences, dictation math
 ```

@@ -31,10 +31,10 @@ struct LanguagePicker: View {
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(language.isAuto ? strings.detectLanguage : language.name)
+                        Text(language.isAuto ? strings.detectLanguage : language.displayName)
                             .foregroundStyle(.primary)
-                        if !language.isAuto, language.nativeName != language.name {
-                            Text(language.nativeName)
+                        if !language.isAuto, language.nativeDisplayName != language.displayName {
+                            Text(language.nativeDisplayName)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }

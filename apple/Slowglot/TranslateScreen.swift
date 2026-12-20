@@ -232,8 +232,8 @@ struct TranslateScreen: View {
                 swapLanguages()
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.footnote.weight(.semibold))
-                    .frame(width: 36, height: 36)
+                    .font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
@@ -277,8 +277,8 @@ struct TranslateScreen: View {
         .buttonStyle(.plain)
         .accessibilityLabel(
             side == .source
-                ? "\(strings.sourceLanguage): \(language.name)"
-                : "\(strings.targetLanguage): \(language.name)"
+                ? "\(strings.sourceLanguage): \(language.displayName)"
+                : "\(strings.targetLanguage): \(language.displayName)"
         )
     }
 
@@ -368,13 +368,15 @@ struct TranslateScreen: View {
     }
 
     private var composerControls: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             if sourceText.isEmpty {
                 Button {
                     pasteFromClipboard()
                 } label: {
                     Label(strings.pasteAction, systemImage: "doc.on.clipboard")
-                        .font(.footnote.weight(.medium))
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.tint)
@@ -382,14 +384,16 @@ struct TranslateScreen: View {
                 .transition(.opacity)
             } else {
                 Text("\(sourceText.count)")
-                    .font(.caption2.monospacedDigit())
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(.tertiary)
 
                 Button {
                     speak(sourceText, as: sourceLang, .source)
                 } label: {
                     Image(systemName: speaking == .source ? "speaker.wave.2.fill" : "speaker.wave.2")
-                        .font(.footnote.weight(.medium))
+                        .font(.body.weight(.medium))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.tint)
@@ -404,8 +408,10 @@ struct TranslateScreen: View {
                     }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.footnote)
+                        .font(.body)
                         .foregroundStyle(.tertiary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(strings.clearAction)
@@ -440,19 +446,21 @@ struct TranslateScreen: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: situation.isEmpty ? "text.book.closed" : "text.book.closed.fill")
-                    .font(.caption2)
-                Text(situation.isEmpty ? strings.situation : situation)
                     .font(.footnote)
+                Text(situation.isEmpty ? strings.situation : situation)
+                    .font(.subheadline)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .foregroundStyle(situation.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
             .background(
                 situation.isEmpty ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(.tint.opacity(0.14)),
                 in: .capsule
             )
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(strings.situation)
@@ -486,7 +494,7 @@ struct TranslateScreen: View {
                 .padding(.bottom, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 18) {
+            HStack(spacing: 6) {
                 resultAction(
                     symbol: speaking == .result ? "speaker.wave.2.fill" : "speaker.wave.2",
                     label: "Read the translation aloud"
@@ -503,7 +511,9 @@ struct TranslateScreen: View {
 
                 ShareLink(item: result) {
                     Image(systemName: "square.and.arrow.up")
-                        .font(.footnote.weight(.medium))
+                        .font(.body.weight(.medium))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.tint)
@@ -536,7 +546,9 @@ struct TranslateScreen: View {
     private func resultAction(symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.footnote.weight(.medium))
+                .font(.body.weight(.medium))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
@@ -798,13 +810,14 @@ struct TranslateScreen: View {
 
         var body: some View {
             Image(systemName: "mic.fill")
-                .font(.footnote.weight(.semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(.tint)
-                .padding(7)
+                .padding(10)
                 .background(.fill.quaternary, in: .circle)
+                .frame(minWidth: 44, minHeight: 44)
                 .scaleEffect(isPressed ? 1.12 : 1)
                 .animation(.snappy(duration: 0.16), value: isPressed)
-                .contentShape(.circle)
+                .contentShape(.rect)
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
