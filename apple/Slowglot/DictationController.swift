@@ -424,6 +424,12 @@ final class DictationController {
                 // times a second would redraw the row for nothing.
                 let now = Date().timeIntervalSince(started)
                 if Int(now) != Int(self.elapsed) { self.elapsed = now }
+                // Dictation is for a thought, not a podcast. Cap a session so a
+                // locked phone left in the background cannot record forever.
+                if now >= 300 {
+                    self.stop()
+                    return
+                }
                 if Date().timeIntervalSince(self.segmentStarted) >= self.rotationInterval {
                     self.commit()
                     self.restartRecognition()

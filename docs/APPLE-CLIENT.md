@@ -236,7 +236,8 @@ update per frame and drain the battery. `NSSupportsLiveActivities` is in the app
 `Info.plist`; on macOS the controller is a no-op. The app declares the `audio`
 background mode so a locked-screen dictation keeps recording and the timer keeps
 running; the microphone is only opened by an explicit press and the system
-indicator stays visible.
+indicator stays visible. A session is capped at five minutes so a locked phone
+left in the background cannot record indefinitely.
 
 ## Admin
 
