@@ -44,11 +44,6 @@ struct NotificationsScreen: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .toolbar { toolbar }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isSelecting {
-                selectionBar
-            }
-        }
         .refreshable { await reload() }
         .safeAreaInset(edge: .top, spacing: 0) {
             // A failed pull keeps the rows already on screen and says so above
@@ -107,36 +102,36 @@ struct NotificationsScreen: View {
 
     // MARK: List
 
+    /// Selection is the system's: the same checkmarks, the same edit mode and
+    /// the same toolbar delete as History, because two screens that both delete
+    /// rows should not teach two different gestures.
     private var list: some View {
-        List {
+        List(selection: $selection) {
             ForEach(model.notifications) { notification in
                 if isSelecting {
-                    Button {
-                        toggle(notification.id)
-                    } label: {
-                        HStack(spacing: 12) {
-                            NotificationRow(notification: notification, strings: strings)
-
-                            Image(systemName: selection.contains(notification.id) ? "checkmark.circle.fill" : "circle")
-                                .font(.title3)
-                                .foregroundStyle(
-                                    selection.contains(notification.id)
-                                        ? AnyShapeStyle(.tint)
-                                        : AnyShapeStyle(.tertiary)
-                                )
-                                .accessibilityHidden(true)
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selection.contains(notification.id) ? .isSelected : [])
+                    NotificationRow(notification: notification, strings: strings)
+                        .tag(notification.id)
                 } else {
                     NavigationLink {
                         NotificationDetail(notification: notification)
                     } label: {
                         NotificationRow(notification: notification, strings: strings)
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            Task { await model.deleteNotifications([notification.id]) }
+                        } label: {
+                            Label(strings.delete, systemImage: "trash")
+                        }
+                    }
+                    .contextMenu {
+                        if !notification.isRead {
+                            Button {
+                                Task { await model.markNotificationRead(notification.id) }
+                            } label: {
+                                Label(strings.markRead, systemImage: "envelope.open")
+                            }
+                        }
                         Button(role: .destructive) {
                             Task { await model.deleteNotifications([notification.id]) }
                         } label: {
@@ -148,6 +143,9 @@ struct NotificationsScreen: View {
         }
         .slowglotListChrome()
         .tabBarContentInset()
+        #if os(iOS)
+        .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
+        #endif
     }
 
     // MARK: States
@@ -205,13 +203,12 @@ struct NotificationsScreen: View {
                             Label(strings.markAllRead, systemImage: "checkmark.circle")
                         }
                     }
-
                     Button {
                         withAnimation { isSelecting = true }
                     } label: {
                         Label(strings.select, systemImage: "checkmark.circle")
                     }
-
+                    Divider()
                     Button(role: .destructive) {
                         showingDeleteAll = true
                     } label: {
@@ -224,50 +221,23 @@ struct NotificationsScreen: View {
                 .accessibilityLabel(strings.more)
             }
         }
-    }
 
-    /// The bottom bar is the same shape as History's: a select-all shortcut on
-    /// the left, the destructive action with a count on the right.
-    private var selectionBar: some View {
-        HStack {
-            Button(selection.count == model.notifications.count ? strings.deselectAll : strings.selectAll) {
-                if selection.count == model.notifications.count {
-                    selection.removeAll()
-                } else {
-                    selection = Set(model.notifications.map(\.id))
+        if isSelecting {
+            // Left, where the back button was: deleting is why selection mode
+            // exists, so it owns the first slot instead of a bar at the bottom.
+            ToolbarItem(placement: .cancellationAction) {
+                Button(role: .destructive) {
+                    showingDeleteSelected = true
+                } label: {
+                    Image(systemName: "trash")
                 }
+                .disabled(selection.isEmpty)
+                .accessibilityLabel(strings.deleteSelected)
             }
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-
-            Spacer(minLength: 12)
-
-            Button(role: .destructive) {
-                showingDeleteSelected = true
-            } label: {
-                Text(selection.isEmpty ? strings.deleteSelected : "\(strings.deleteSelected) (\(selection.count))")
-                    .fontWeight(.medium)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-            }
-            .disabled(selection.isEmpty)
         }
-        .font(.subheadline)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(.bar)
     }
 
     // MARK: Actions
-
-    private func toggle(_ id: String) {
-        if selection.contains(id) {
-            selection.remove(id)
-        } else {
-            selection.insert(id)
-        }
-        Haptics.selection()
-    }
 
     private func endSelecting() {
         withAnimation {
