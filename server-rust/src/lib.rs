@@ -11,11 +11,13 @@ pub mod provider;
 pub mod ratelimit;
 pub mod routes;
 pub mod store;
+pub mod validate;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
+    extract::DefaultBodyLimit,
     http::{header, HeaderName, HeaderValue, Method},
     middleware,
     routing::{delete, get, post},
@@ -77,6 +79,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(routes::admin_dismiss_incident),
         )
         .route("/admin/access-control", get(routes::admin_access_control))
+        .route("/admin/users", get(routes::admin_users))
+        .route("/admin/stats", get(routes::admin_stats))
         .route("/admin/bans", post(routes::admin_add_ban))
         .route(
             "/admin/bans/{kind}/{value}",
@@ -88,9 +92,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/warnings/dismiss",
             post(routes::admin_dismiss_warning),
         )
-        .route("/notifications", get(routes::notifications_list))
+        .route(
+            "/notifications",
+            get(routes::notifications_list).delete(routes::notifications_delete_all),
+        )
         .route("/notifications/all", get(routes::notifications_all))
         .route("/notifications/send", post(routes::notifications_send))
+        .route(
+            "/notifications/delete",
+            post(routes::notifications_delete_many),
+        )
         .route(
             "/notifications/{id}/read",
             post(routes::notifications_mark_read),
@@ -98,6 +109,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/notifications/{id}", delete(routes::notifications_delete))
         // Layers wrap from the inside out: injection runs after auth so an
         // incident record can carry the verified user, matching Node's order.
+        // The body limit sits innermost so the injector can still read the
+        // bytes it needs to inspect before the JSON extractor enforces it.
+        .layer(DefaultBodyLimit::max(validate::MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             injection::injection_filter,

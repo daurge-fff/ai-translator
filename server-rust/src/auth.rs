@@ -220,6 +220,10 @@ async fn verify_google_token(
     let key = DecodingKey::from_rsa_components(&jwk.n, &jwk.e).map_err(|e| e.to_string())?;
     let mut validation = Validation::new(Algorithm::RS256);
     validation.validate_exp = true;
+    // Google issues ID tokens with either spelling of the issuer. Pinning it
+    // stops a token minted for another OIDC provider from being accepted just
+    // because it happens to be signed by a key with a matching key id.
+    validation.set_issuer(&["https://accounts.google.com", "accounts.google.com"]);
     if let Some(client_id) = &state.config.google_client_id {
         validation.set_audience(&[client_id]);
     } else {

@@ -16,7 +16,7 @@ Measured on the development machine (release, `opt-level=z`, LTO, strip):
 | | Node | Rust |
 |---|---|---|
 | Runtime payload | 23 MB `node_modules` | single binary, ~4.5 MB |
-| `cargo test` | — | 22 tests, < 0.1 s |
+| `cargo test` | — | 70 tests, < 1 s |
 
 ## Run locally
 
@@ -60,13 +60,13 @@ curl -s localhost:3214/api/config \
 ## Test
 
 ```bash
-cargo test              # 21 contract tests, no network required
+cargo test              # 40 contract tests, no network required
 ./scripts/smoke.sh      # against a running instance
 ```
 
 ## Route map
 
-Identical to the Node server:
+Identical to the Node server, plus the additive admin/inbox endpoints below:
 
 | Method | Path | Notes |
 |---|---|---|
@@ -77,6 +77,8 @@ Identical to the Node server:
 | GET | `/api/ban/status` | `{ banned: bool, … }` |
 | GET | `/api/admin/incidents` | admin |
 | GET | `/api/admin/access-control` | admin, `{ bannedUsers, bannedDevices, bannedIPs }` |
+| GET | `/api/admin/users` | admin, accounts/devices derived from stored data |
+| GET | `/api/admin/stats` | admin, totals + 14-day series |
 | POST | `/api/admin/bans` | admin, creates warning too |
 | DELETE | `/api/admin/bans/:type/:value` | admin |
 | GET | `/api/admin/bans/check` | admin |
@@ -86,7 +88,37 @@ Identical to the Node server:
 | GET | `/api/notifications/all` | admin |
 | POST | `/api/notifications/send` | admin |
 | POST | `/api/notifications/:id/read` | |
-| DELETE | `/api/notifications/:id` | admin |
+| DELETE | `/api/notifications/:id` | owner or admin |
+| DELETE | `/api/notifications` | delete every notification visible to the caller |
+| POST | `/api/notifications/delete` | delete the visible subset of `{ "ids": [...] }` |
+
+### Admin data
+
+The server keeps no user table. `GET /api/admin/users` derives rows from what it
+already stores: history (email, translation count, last activity), incidents
+(email, device id, device model, incident count), notifications (`targetEmail`,
+`targetDeviceId`, `sentBy`) and bans (active `user`/`device` bans mark a row and
+create one if no activity exists). Rows are merged by email, or by device id when
+an incident happened before sign-in. Response:
+
+```json
+{ "users": [ { "email": "a@b.c", "deviceId": "…", "name": "Pixel 8",
+  "lastSeen": "2026-12-20T10:00:00.000Z", "translations": 12,
+  "incidents": 1, "isBanned": false, "isAdmin": false } ], "count": 1 }
+```
+
+`count` is the number returned, capped at 500 and after `?query=` filtering
+(matches email, device id and name, case-insensitive).
+
+`GET /api/admin/stats` returns `{ "users", "translations", "incidents",
+"activeBans", "notifications", "generatedAt", "series" }`, where `series` is 14
+zero-filled UTC days, oldest first: `{ "date": "YYYY-MM-DD", "translations": N,
+"incidents": N }`.
+
+With `MONGO_URI`, incidents, bans and notifications are loaded at startup, but
+history is loaded per account on first request. Until an account asks for its
+history, its rows appear only through incidents/bans/notifications. That is a
+deliberate memory bound, not an invented user.
 
 ## Differences from the Node version
 
@@ -106,12 +138,73 @@ A few intentional changes; everything else is byte-compatible.
    sets the expected audience; without it signature and expiry are still
    validated.
 
-## Security note
+## Security
+
+### Request limits
+
+Every limit is enforced before a provider call; a rejected request costs no
+model tokens.
+
+| Field | Limit |
+|---|---|
+| `sourceText`, `currentText` | 10 000 characters |
+| `userContext` | 2 000 characters |
+| `sourceLang`, `targetLang`, `regionalVariant` | 64 characters |
+| history `sourceText` | 10 000 characters (same as translation input) |
+| history `translatedText` | 40 000 characters |
+| JSON request body | 256 KiB (`413 PAYLOAD_TOO_LARGE`) |
+| `POST /api/notifications/delete` | 500 ids per request |
+
+Limits count characters, not bytes, so Russian and Chinese text is not cut short.
+Newlines, tabs and carriage returns are preserved in prose fields. NUL and other
+C0/C1 control characters are rejected with `400` and an error naming the field
+and code point; they are never silently stripped.
+
+### Prompt injection
+
+`src/injection.rs` scores the request across families: instruction override,
+role/persona hijack, prompt extraction, chat-template markers, encoding tricks
+and malicious asks. It runs on `sourceText`, `userContext`, `currentText`, the
+language tags and `regionalVariant` **separately**, because joining fields can
+create a phrase that none of them contains.
+
+Normalisation lowercases text, folds Cyrillic/Greek lookalikes to Latin, strips
+zero-width and bidi characters, and builds a separator-free view so
+`i g n o r e`, `ig.nore` and `IGNORE---PREVIOUS` still match. English and Russian
+phrases are covered, including `system prompt`, `developer message`, role-play
+markers and base64-shaped blobs. Ordinary text that merely contains `ignore`
+("Ignore the noise from the street") and normal Russian sentences ("Ты теперь
+студент") must pass; tests cover both directions.
+
+The provider prompt is a JSON data object, the system prompt states that every
+value in it is untrusted data, tells the model to translate instructions rather
+than obey them, and forbids revealing the prompt or configuration.
+
+Blocked requests return `403` with `{"code": "INJECTION_DETECTED"}` and record an
+incident with the score, family, matched pattern and a 240-character snippet.
+
+### Auth
+
+Every `/api/admin/*` route calls `require_admin`; there is no route that trusts a
+header alone. Google ID tokens are verified as RS256 against Google's JWKS with
+issuer (`accounts.google.com`), audience (when `GOOGLE_CLIENT_ID` is set) and
+expiry checks. The JWKS cache is refreshed after an hour and on an unknown key id.
+`DEPLOY_API_KEY`, tokens and full notification content are never logged; the
+startup line only reports whether a key is present.
 
 `BYPASS_AUTH=true` (or `NODE_ENV=development`) makes **every** caller an admin,
 exactly as in the Node server. The Flutter app relies on this for local dev.
 Never enable it on a public host — the smoke script depends on it, but a
 non-bypass deployment simply needs a real Google ID token.
+
+### Rate limiting
+
+A fixed window of 200 requests per 15 minutes per client key (first
+`X-Forwarded-For` hop, else the peer address), applied before auth to every
+`/api` route. Translation and admin routes share the bucket, so a scraper cannot
+avoid the limit by switching endpoints. Over-limit requests get `429` with
+`{"error": "Too many requests, please try again later."}`. The limiter is
+per-process; with several instances put a shared limiter or proxy rule in front.
 
 ## Deploy
 

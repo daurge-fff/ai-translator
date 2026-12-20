@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -14,6 +14,13 @@ const MAX_INCIDENTS: usize = 100;
 /// Ten thousand translations per account is years of normal use and keeps the
 /// in-memory copy small; older rows stay in MongoDB.
 const MAX_HISTORY: usize = 10_000;
+/// Upper bound for the admin account list. The admin screen is a review tool,
+/// not an export: 500 rows is far more than one screen and keeps the response
+/// small even when the store has seen thousands of devices.
+pub const MAX_ADMIN_USERS: usize = 500;
+/// The admin chart shows a fortnight; both series are zero-filled so the client
+/// can draw a line without inventing missing days.
+pub const ADMIN_SERIES_DAYS: i64 = 14;
 
 /// A ban entry. `type` is one of `user`, `device`, `ip`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,6 +129,73 @@ pub struct Incident {
     pub dismissed: bool,
 }
 
+/// One row of the admin account list.
+///
+/// The server has no user table: an account exists because the store has seen
+/// it in history, an incident, a notification or a ban. Rows are keyed by email
+/// (or by device id when an incident has no verified email), which is why the
+/// same person's activity from several sources lands on one line.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminUser {
+    /// Empty for a device-only identity (an incident before sign-in).
+    pub email: String,
+    #[serde(default)]
+    pub device_id: String,
+    /// Device model when an incident reported one, else the email or device id.
+    #[serde(default)]
+    pub name: String,
+    /// RFC 3339 timestamp of the newest activity the store holds. Empty when no
+    /// source carried a timestamp.
+    #[serde(default)]
+    pub last_seen: String,
+    #[serde(default)]
+    pub translations: u64,
+    #[serde(default)]
+    pub incidents: u64,
+    #[serde(default)]
+    pub is_banned: bool,
+    #[serde(default)]
+    pub is_admin: bool,
+}
+
+/// One day of the admin chart.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyActivity {
+    /// `YYYY-MM-DD`, UTC.
+    pub date: String,
+    #[serde(default)]
+    pub translations: u64,
+    #[serde(default)]
+    pub incidents: u64,
+}
+
+/// Totals for the admin dashboard.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminStats {
+    /// Distinct accounts/devices derived from stored activity.
+    pub users: u64,
+    pub translations: u64,
+    pub incidents: u64,
+    pub active_bans: u64,
+    pub notifications: u64,
+    pub generated_at: String,
+    /// Last 14 days, oldest first, zero-filled.
+    pub series: Vec<DailyActivity>,
+}
+
+/// Mutable accumulator used while deriving [`AdminUser`] rows.
+struct UserRow {
+    email: String,
+    device_id: String,
+    name: String,
+    last_seen: String,
+    translations: u64,
+    incidents: u64,
+}
+
 #[derive(Default)]
 struct Inner {
     /// Per-account history, newest first, capped so memory stays bounded.
@@ -188,6 +262,189 @@ static ID_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 pub fn new_id() -> String {
     let sequence = ID_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!("{}-{}", Utc::now().timestamp_millis(), sequence)
+}
+
+/// Parses the timestamp formats the store and the client actually write:
+/// RFC 3339 (`...Z`, `...+03:00`) and a bare `YYYY-MM-DDTHH:MM:SS` without a
+/// zone, which MongoDB imports from the Node era contain.
+fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(when) = DateTime::parse_from_rfc3339(raw) {
+        return Some(when.with_timezone(&Utc));
+    }
+    chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f")
+        .ok()
+        .map(|naive| naive.and_utc())
+}
+
+fn email_key(email: &str) -> String {
+    format!("email:{}", email.trim().to_lowercase())
+}
+
+fn device_key(device_id: &str) -> String {
+    format!("device:{}", device_id.trim())
+}
+
+/// Keeps the newest timestamp on a row, tolerating unparseable values without
+/// letting them win over a real one.
+fn touch(row: &mut UserRow, at: &str) {
+    let at = at.trim();
+    if at.is_empty() {
+        return;
+    }
+    let newer = match (parse_timestamp(&row.last_seen), parse_timestamp(at)) {
+        (Some(current), Some(candidate)) => candidate > current,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (None, None) => row.last_seen.is_empty() || at > row.last_seen.as_str(),
+    };
+    if newer {
+        row.last_seen = at.to_string();
+    }
+}
+
+fn row_for<'a>(
+    rows: &'a mut HashMap<String, UserRow>,
+    key: String,
+    email: &str,
+    device_id: &str,
+) -> &'a mut UserRow {
+    rows.entry(key).or_insert_with(|| UserRow {
+        email: email.trim().to_string(),
+        device_id: device_id.trim().to_string(),
+        name: String::new(),
+        last_seen: String::new(),
+        translations: 0,
+        incidents: 0,
+    })
+}
+
+/// Derives account rows from everything the store already holds.
+///
+/// Read-only: it walks history, incidents, notifications and bans under one
+/// read lock and never writes anything back. Ban-only identities are included so
+/// an operator can see and lift a ban that was added before any activity was
+/// recorded; IP bans are counted in `admin_stats` but have no row because the
+/// row shape has no IP column.
+fn collect_rows(inner: &Inner) -> HashMap<String, UserRow> {
+    let mut rows: HashMap<String, UserRow> = HashMap::new();
+
+    // History: the only source that can count translations. One account may
+    // have rows on several devices but history is stored per email, so the row
+    // starts without a device id and an incident can fill it in.
+    for (email, entries) in &inner.history {
+        if email.trim().is_empty() {
+            continue;
+        }
+        let row = row_for(&mut rows, email_key(email), email, "");
+        row.translations += entries.len() as u64;
+        for entry in entries {
+            touch(row, &entry.created_at);
+        }
+    }
+
+    // Incidents carry the strongest identity: verified email plus device model.
+    for incident in &inner.incidents {
+        let (key, email, device) = if !incident.user.trim().is_empty() {
+            (
+                email_key(&incident.user),
+                incident.user.as_str(),
+                incident.device_id.as_str(),
+            )
+        } else if !incident.device_id.trim().is_empty() {
+            (
+                device_key(&incident.device_id),
+                "",
+                incident.device_id.as_str(),
+            )
+        } else {
+            // Nothing identifies the caller; do not invent a row.
+            continue;
+        };
+
+        let row = row_for(&mut rows, key, email, device);
+        row.incidents += 1;
+        if row.device_id.is_empty() && !device.trim().is_empty() {
+            row.device_id = device.trim().to_string();
+        }
+        if row.name.is_empty() && !incident.device_model.trim().is_empty() {
+            row.name = incident.device_model.trim().to_string();
+        }
+        touch(row, &incident.timestamp);
+    }
+
+    for notification in &inner.notifications {
+        if let Some(email) = notification
+            .target_email
+            .as_deref()
+            .filter(|e| !e.trim().is_empty())
+        {
+            let row = row_for(&mut rows, email_key(email), email, "");
+            touch(row, &notification.created_at);
+        }
+        if let Some(device) = notification
+            .target_device_id
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+        {
+            // Prefer an existing email row that already knows this device, so
+            // a device-targeted message does not create a duplicate identity.
+            let existing_key = rows
+                .iter()
+                .find(|(_, row)| row.device_id == device.trim())
+                .map(|(key, _)| key.clone());
+            match existing_key {
+                Some(key) => {
+                    if let Some(row) = rows.get_mut(&key) {
+                        touch(row, &notification.created_at);
+                    }
+                }
+                None => {
+                    let row = row_for(&mut rows, device_key(device), "", device);
+                    touch(row, &notification.created_at);
+                }
+            }
+        }
+        if !notification.sent_by.trim().is_empty() {
+            // Admins are accounts too; `sentBy` is the only trace of an account
+            // that never translated from its own device.
+            let row = row_for(
+                &mut rows,
+                email_key(&notification.sent_by),
+                &notification.sent_by,
+                "",
+            );
+            touch(row, &notification.created_at);
+        }
+    }
+
+    // Bans can outlive the activity that caused them, so they create rows too.
+    for ban in inner.bans.values().filter(|ban| ban.is_active()) {
+        match ban.kind.as_str() {
+            "user" if !ban.value.trim().is_empty() => {
+                let key = email_key(&ban.value);
+                if !rows.contains_key(&key) {
+                    let row = row_for(&mut rows, key, &ban.value, "");
+                    touch(row, &ban.banned_at);
+                }
+            }
+            "device"
+                if !ban.value.trim().is_empty()
+                    && !rows
+                        .values()
+                        .any(|row| row.device_id == ban.value.trim()) =>
+            {
+                let row = row_for(&mut rows, device_key(&ban.value), "", &ban.value);
+                touch(row, &ban.banned_at);
+            }
+            _ => {}
+        }
+    }
+
+    rows
 }
 
 impl Store {
@@ -414,20 +671,34 @@ impl Store {
             .collect()
     }
 
+    /// True when `email`/`device_id` may see `notification`: a nil target is
+    /// global, a set target must match the caller's verified identity.
+    /// Shared by list, single delete and bulk delete so the three cannot drift.
+    pub fn notification_visible_to(
+        notification: &Notification,
+        email: &str,
+        device_id: &str,
+    ) -> bool {
+        let email_ok = notification
+            .target_email
+            .as_deref()
+            .map(|target| target == email)
+            .unwrap_or(true);
+        let device_ok = notification
+            .target_device_id
+            .as_deref()
+            .map(|target| target == device_id)
+            .unwrap_or(true);
+        email_ok && device_ok
+    }
+
     /// Raw notifications visible to a given user, annotated with `isRead`.
     pub async fn notifications_for(&self, email: &str, device_id: &str) -> Vec<serde_json::Value> {
         let inner = self.inner.read().await;
         inner
             .notifications
             .iter()
-            .filter(|n| match &n.target_email {
-                Some(target) => target == email,
-                None => true,
-            })
-            .filter(|n| match &n.target_device_id {
-                Some(target) => target == device_id,
-                None => true,
-            })
+            .filter(|n| Self::notification_visible_to(n, email, device_id))
             .map(|n| {
                 let mut value = serde_json::to_value(n).unwrap_or_else(|_| serde_json::json!({}));
                 let read = n.read_by.iter().any(|e| e == email);
@@ -437,6 +708,17 @@ impl Store {
                 value
             })
             .collect()
+    }
+
+    /// Whether one notification exists and is visible to the caller.
+    pub async fn notification_visible(&self, id: &str, email: &str, device_id: &str) -> bool {
+        let inner = self.inner.read().await;
+        inner
+            .notifications
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| Self::notification_visible_to(n, email, device_id))
+            .unwrap_or(false)
     }
 
     pub async fn all_notifications(&self) -> Vec<Notification> {
@@ -473,11 +755,15 @@ impl Store {
         }
     }
 
-    pub async fn delete_notification(&self, id: &str) {
-        {
+    /// Removes one notification. Returns whether it existed, so the route can
+    /// report `deleted: 1` instead of a bare success.
+    pub async fn delete_notification(&self, id: &str) -> bool {
+        let removed = {
             let mut inner = self.inner.write().await;
+            let before = inner.notifications.len();
             inner.notifications.retain(|n| n.id != id);
-        }
+            inner.notifications.len() != before
+        };
         if let Some(mongo) = &self.mongo {
             let _ = mongo
                 .db
@@ -485,6 +771,54 @@ impl Store {
                 .delete_one(doc! { "_key": id })
                 .await;
         }
+        removed
+    }
+
+    /// Deletes the notifications the caller may see.
+    ///
+    /// `ids = None` means "everything visible" (the inbox's delete-all);
+    /// `Some(ids)` deletes only the visible subset of that selection, so a
+    /// request naming somebody else's notification removes nothing it should
+    /// not. Admins may delete any notification, matching the old behaviour.
+    /// Returns the number actually removed.
+    pub async fn delete_visible_notifications(
+        &self,
+        ids: Option<&[String]>,
+        email: &str,
+        device_id: &str,
+        is_admin: bool,
+    ) -> u64 {
+        let removed: Vec<String> = {
+            let mut inner = self.inner.write().await;
+            let mut removed = Vec::new();
+            inner.notifications.retain(|notification| {
+                let selected = match ids {
+                    None => true,
+                    Some(ids) => ids.iter().any(|id| id == &notification.id),
+                };
+                let visible = is_admin
+                    || Self::notification_visible_to(notification, email, device_id);
+                if selected && visible {
+                    removed.push(notification.id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            removed
+        };
+
+        if let Some(mongo) = &self.mongo {
+            if !removed.is_empty() {
+                let _ = mongo
+                    .db
+                    .collection::<Document>("notifications")
+                    .delete_many(doc! { "_key": { "$in": &removed } })
+                    .await;
+            }
+        }
+
+        removed.len() as u64
     }
 
     pub async fn mark_notification_read(&self, id: &str, email: &str) {
@@ -749,6 +1083,158 @@ impl Store {
         }
     }
 
+    // ── Admin read models ───────────────────────────────────────────────────
+
+    /// Accounts and devices the store has seen, newest activity first.
+    ///
+    /// `query` is a case-insensitive substring over email, device id and the
+    /// display name (device model). `cap` bounds the response; pass
+    /// [`MAX_ADMIN_USERS`] from the route.
+    pub async fn admin_users<F>(&self, query: Option<&str>, cap: usize, is_admin: F) -> Vec<AdminUser>
+    where
+        F: Fn(&str) -> bool,
+    {
+        let inner = self.inner.read().await;
+        let rows = collect_rows(&inner);
+
+        // Active bans, evaluated the same way the translator evaluates them.
+        let mut banned_emails: HashSet<String> = HashSet::new();
+        let mut banned_devices: HashSet<String> = HashSet::new();
+        for ban in inner.bans.values().filter(|ban| ban.is_active()) {
+            match ban.kind.as_str() {
+                "user" => {
+                    banned_emails.insert(ban.value.trim().to_lowercase());
+                }
+                "device" => {
+                    banned_devices.insert(ban.value.trim().to_string());
+                }
+                _ => {}
+            }
+        }
+
+        let needle = query
+            .map(|value| value.trim().to_lowercase())
+            .filter(|value| !value.is_empty());
+
+        let mut users: Vec<AdminUser> = rows
+            .into_values()
+            .filter(|row| !row.email.is_empty() || !row.device_id.is_empty())
+            .filter(|row| match &needle {
+                None => true,
+                Some(needle) => {
+                    row.email.to_lowercase().contains(needle)
+                        || row.device_id.to_lowercase().contains(needle)
+                        || row.name.to_lowercase().contains(needle)
+                }
+            })
+            .map(|row| {
+                let is_banned = (!row.email.is_empty()
+                    && banned_emails.contains(&row.email.to_lowercase()))
+                    || (!row.device_id.is_empty() && banned_devices.contains(&row.device_id));
+                let name = if !row.name.is_empty() {
+                    row.name.clone()
+                } else if !row.email.is_empty() {
+                    row.email.clone()
+                } else {
+                    row.device_id.clone()
+                };
+                AdminUser {
+                    is_admin: !row.email.is_empty() && is_admin(&row.email),
+                    email: row.email,
+                    device_id: row.device_id,
+                    name,
+                    last_seen: row.last_seen,
+                    translations: row.translations,
+                    incidents: row.incidents,
+                    is_banned,
+                }
+            })
+            .collect();
+
+        // Newest first. Unparseable timestamps sort after real ones; the email
+        // tiebreak keeps the order stable between identical timestamps.
+        users.sort_by(|left, right| {
+            let ordering = match (
+                parse_timestamp(&left.last_seen),
+                parse_timestamp(&right.last_seen),
+            ) {
+                (Some(a), Some(b)) => b.cmp(&a),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => right.last_seen.cmp(&left.last_seen),
+            };
+            ordering.then_with(|| left.email.cmp(&right.email))
+        });
+        users.truncate(cap);
+        users
+    }
+
+    /// Store-derived totals for the admin dashboard.
+    pub async fn admin_stats(&self) -> AdminStats {
+        let inner = self.inner.read().await;
+        let rows = collect_rows(&inner);
+
+        let translations = inner
+            .history
+            .values()
+            .map(|entries| entries.len() as u64)
+            .sum::<u64>();
+        let incidents = inner.incidents.len() as u64;
+        let active_bans = inner
+            .bans
+            .values()
+            .filter(|ban| ban.is_active())
+            .count() as u64;
+
+        let today = Utc::now().date_naive();
+        let mut series: Vec<DailyActivity> = (0..ADMIN_SERIES_DAYS)
+            .rev()
+            .map(|offset| DailyActivity {
+                date: (today - chrono::Duration::days(offset))
+                    .format("%Y-%m-%d")
+                    .to_string(),
+                translations: 0,
+                incidents: 0,
+            })
+            .collect();
+        let index: HashMap<String, usize> = series
+            .iter()
+            .enumerate()
+            .map(|(position, day)| (day.date.clone(), position))
+            .collect();
+
+        let bucket = |timestamp: &str| -> Option<usize> {
+            let parsed = parse_timestamp(timestamp)?;
+            index.get(&parsed.format("%Y-%m-%d").to_string()).copied()
+        };
+
+        for entries in inner.history.values() {
+            for entry in entries {
+                if let Some(position) = bucket(&entry.created_at) {
+                    series[position].translations += 1;
+                }
+            }
+        }
+        for incident in &inner.incidents {
+            if let Some(position) = bucket(&incident.timestamp) {
+                series[position].incidents += 1;
+            }
+        }
+
+        AdminStats {
+            users: rows
+                .values()
+                .filter(|row| !row.email.is_empty() || !row.device_id.is_empty())
+                .count() as u64,
+            translations,
+            incidents,
+            active_bans,
+            notifications: inner.notifications.len() as u64,
+            generated_at: now_iso(),
+            series,
+        }
+    }
+
     // ── Mongo bootstrap ─────────────────────────────────────────────────────
 
     async fn load_from_mongo(&self) -> mongodb::error::Result<()> {
@@ -870,4 +1356,263 @@ async fn connect_mongo(uri: &str) -> Result<Mongo, mongodb::error::Error> {
     // Probe the connection so a bad URI fails at startup, not on first write.
     db.run_command(doc! { "ping": 1 }).await?;
     Ok(Mongo { db })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> Config {
+        Config {
+            port: 0,
+            is_dev: false,
+            bypass_auth: true,
+            admin_emails: vec!["admin@example.com".to_string()],
+            allowed_origins: vec![],
+            google_client_id: None,
+            api_key: None,
+            api_url: "http://127.0.0.1:9/chat/completions".to_string(),
+            model: "test".to_string(),
+            media_model: "test".to_string(),
+            reasoning_effort: "none",
+            mongo_uri: None,
+        }
+    }
+
+    fn history(id: &str, created_at: &str) -> HistoryEntry {
+        HistoryEntry {
+            id: id.to_string(),
+            source_text: "s".to_string(),
+            translated_text: "t".to_string(),
+            source_lang: "ru".to_string(),
+            target_lang: "en".to_string(),
+            user_context: String::new(),
+            created_at: created_at.to_string(),
+        }
+    }
+
+    fn incident(user: &str, device: &str, at: &str, model: &str) -> Incident {
+        Incident {
+            id: new_id(),
+            timestamp: at.to_string(),
+            user: user.to_string(),
+            device_id: device.to_string(),
+            ip: "127.0.0.1".to_string(),
+            snippet: "x".to_string(),
+            pattern: "p".to_string(),
+            severity: "low".to_string(),
+            device_model: model.to_string(),
+            os_version: String::new(),
+            app_version: String::new(),
+            score: 0,
+            family: "unknown".to_string(),
+            dismissed: false,
+        }
+    }
+
+    fn notification(id: &str, email: Option<&str>, device: Option<&str>, at: &str) -> Notification {
+        Notification {
+            id: id.to_string(),
+            title: "t".to_string(),
+            body: "b".to_string(),
+            target_email: email.map(|e| e.to_string()),
+            target_device_id: device.map(|d| d.to_string()),
+            created_at: at.to_string(),
+            read_by: Vec::new(),
+            sent_by: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_users_merges_sources_into_one_row() {
+        let store = Store::connect(&config()).await;
+        store
+            .put_history("user@example.com", history("a", "2026-12-01T10:00:00.000Z"))
+            .await;
+        store
+            .put_history("user@example.com", history("b", "2026-12-05T10:00:00.000Z"))
+            .await;
+        store
+            .add_incident(incident(
+                "user@example.com",
+                "dev-1",
+                "2026-12-06T10:00:00.000Z",
+                "Pixel 8",
+            ))
+            .await;
+        store
+            .add_ban(Ban {
+                value: "user@example.com".to_string(),
+                kind: "user".to_string(),
+                reason: "spam".to_string(),
+                warning_message: String::new(),
+                banned_at: "2026-12-06T11:00:00.000Z".to_string(),
+                banned_by: "admin@example.com".to_string(),
+                expires_at: None,
+            })
+            .await;
+
+        let users = store
+            .admin_users(None, MAX_ADMIN_USERS, |email| email == "admin@example.com")
+            .await;
+        assert_eq!(users.len(), 1);
+        let row = &users[0];
+        assert_eq!(row.email, "user@example.com");
+        assert_eq!(row.device_id, "dev-1");
+        assert_eq!(row.name, "Pixel 8");
+        assert_eq!(row.translations, 2);
+        assert_eq!(row.incidents, 1);
+        assert!(row.is_banned);
+        assert!(!row.is_admin);
+        assert_eq!(row.last_seen, "2026-12-06T10:00:00.000Z");
+
+        // Filtering and the cap apply after derivation.
+        assert_eq!(
+            store
+                .admin_users(Some("pixel"), MAX_ADMIN_USERS, |_| false)
+                .await
+                .len(),
+            1
+        );
+        assert!(store
+            .admin_users(Some("nobody"), MAX_ADMIN_USERS, |_| false)
+            .await
+            .is_empty());
+        assert!(store
+            .admin_users(None, 0, |_| false)
+            .await
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn admin_users_does_not_invent_rows_for_empty_identity() {
+        let store = Store::connect(&config()).await;
+        store.add_incident(incident("", "", "2026-12-06T10:00:00.000Z", "")).await;
+        store
+            .add_notification(notification("n1", None, None, "2026-12-06T10:00:00.000Z"))
+            .await;
+
+        assert!(store
+            .admin_users(None, MAX_ADMIN_USERS, |_| false)
+            .await
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn admin_stats_counts_only_stored_data() {
+        let store = Store::connect(&config()).await;
+        let stats = store.admin_stats().await;
+        assert_eq!(stats.users, 0);
+        assert_eq!(stats.translations, 0);
+        assert_eq!(stats.incidents, 0);
+        assert_eq!(stats.active_bans, 0);
+        assert_eq!(stats.notifications, 0);
+        assert_eq!(stats.series.len(), ADMIN_SERIES_DAYS as usize);
+        assert!(stats.series.iter().all(|day| day.translations == 0 && day.incidents == 0));
+
+        let today = now_iso();
+        store
+            .put_history("user@example.com", history("a", &today))
+            .await;
+        store.add_incident(incident("user@example.com", "d", &today, "")).await;
+        store
+            .add_notification(notification("n1", Some("user@example.com"), None, &today))
+            .await;
+        store
+            .add_ban(Ban {
+                value: "user@example.com".to_string(),
+                kind: "user".to_string(),
+                reason: String::new(),
+                warning_message: String::new(),
+                banned_at: today.clone(),
+                banned_by: String::new(),
+                expires_at: None,
+            })
+            .await;
+        store
+            .add_ban(Ban {
+                value: "old@example.com".to_string(),
+                kind: "user".to_string(),
+                reason: String::new(),
+                warning_message: String::new(),
+                banned_at: today.clone(),
+                banned_by: String::new(),
+                expires_at: Some("2020-01-01T00:00:00.000Z".to_string()),
+            })
+            .await;
+
+        let stats = store.admin_stats().await;
+        assert_eq!(stats.users, 1, "one identity has activity; the expired ban adds no row");
+        assert_eq!(stats.translations, 1);
+        assert_eq!(stats.incidents, 1);
+        assert_eq!(stats.active_bans, 1);
+        assert_eq!(stats.notifications, 1);
+        let last = stats.series.last().unwrap();
+        assert_eq!(last.translations, 1);
+        assert_eq!(last.incidents, 1);
+    }
+
+    #[tokio::test]
+    async fn deleting_only_sees_what_the_caller_may_see() {
+        let store = Store::connect(&config()).await;
+        store
+            .add_notification(notification("global", None, None, "2026-12-06T10:00:00.000Z"))
+            .await;
+        store
+            .add_notification(notification(
+                "owner",
+                Some("me@example.com"),
+                None,
+                "2026-12-06T10:00:00.000Z",
+            ))
+            .await;
+        store
+            .add_notification(notification(
+                "device",
+                None,
+                Some("dev-1"),
+                "2026-12-06T10:00:00.000Z",
+            ))
+            .await;
+        store
+            .add_notification(notification(
+                "foreign",
+                Some("other@example.com"),
+                None,
+                "2026-12-06T10:00:00.000Z",
+            ))
+            .await;
+
+        // The owner may delete their own and the global one, not the foreign.
+        let removed = store
+            .delete_visible_notifications(
+                Some(&["owner".to_string(), "foreign".to_string()]),
+                "me@example.com",
+                "dev-1",
+                false,
+            )
+            .await;
+        assert_eq!(removed, 1);
+        let left = store.all_notifications().await;
+        assert!(left.iter().any(|n| n.id == "foreign"));
+        assert!(!left.iter().any(|n| n.id == "owner"));
+
+        // Delete-all for a normal user keeps the foreign row.
+        assert_eq!(
+            store
+                .delete_visible_notifications(None, "me@example.com", "dev-1", false)
+                .await,
+            2
+        );
+        assert_eq!(store.all_notifications().await.len(), 1);
+
+        // Admins clear everything.
+        assert_eq!(
+            store
+                .delete_visible_notifications(None, "admin@example.com", "d", true)
+                .await,
+            1
+        );
+        assert!(store.all_notifications().await.is_empty());
+    }
 }
