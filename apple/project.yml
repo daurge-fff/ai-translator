@@ -13,7 +13,7 @@ settings:
     # One project, two destinations. Version moves with each round of work so an
     # installed build is identifiable in Profile → About.
     MARKETING_VERSION: "4.0.0"
-    CURRENT_PROJECT_VERSION: "41"
+    CURRENT_PROJECT_VERSION: "61"
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -53,6 +53,11 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         # The sandbox is required for the macOS target; iOS ignores it.
         CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Slowglot/Slowglot.entitlements
+        # Sign in with Apple needs the paid Apple Developer Program. Personal
+        # teams cannot sign the entitlement, so it is enabled only when the
+        # account is enrolled:
+        # CODE_SIGN_ENTITLEMENTS[sdk=iphone*]: Slowglot/Slowglot-iOS.entitlements
+        # SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) APPLE_SIGN_IN
         ENABLE_APP_SANDBOX: YES
         # GoogleSignIn ships no bitcode and needs no symbol stripping games.
         OTHER_LDFLAGS: $(inherited)

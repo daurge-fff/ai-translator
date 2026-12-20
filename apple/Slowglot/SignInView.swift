@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 import SlowglotKit
 
 /// The sign-in gate.
@@ -11,6 +12,7 @@ import SlowglotKit
 struct SignInView: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var error: String?
 
     @State private var document: LegalDocument?
@@ -26,31 +28,29 @@ struct SignInView: View {
         ZStack {
             background
 
-            VStack(spacing: 0) {
-                Spacer(minLength: 16)
+            ScrollView {
+                VStack(spacing: 0) {
+                    mark
+                        .padding(.top, 32)
+                        .opacity(appeared ? 1 : 0)
+                        .scaleEffect(appeared ? 1 : 0.92)
 
-                mark
-                    .opacity(appeared ? 1 : 0)
-                    .scaleEffect(appeared ? 1 : 0.92)
+                    pitch
+                        .padding(.top, 28)
+                        .opacity(appeared ? 1 : 0)
+                        .offset(y: appeared ? 0 : 10)
 
-                Spacer(minLength: 20)
-
-                pitch
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? 0 : 10)
-
-                Spacer(minLength: 24)
-
-                actions
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? 0 : 14)
-
-                Spacer(minLength: 8)
+                    actions
+                        .padding(.top, 34)
+                        .opacity(appeared ? 1 : 0)
+                        .offset(y: appeared ? 0 : 14)
+                }
+                .frame(maxWidth: 400)
+                .padding(.horizontal, 26)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 400)
-            .padding(.horizontal, 26)
-            .padding(.bottom, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .sheet(item: $document) { doc in
             NavigationStack {
@@ -142,7 +142,7 @@ struct SignInView: View {
                     Text(flag)
                         .font(.title3)
                 }
-                Text("+95")
+                Text("+200")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 2)
@@ -152,81 +152,127 @@ struct SignInView: View {
             .background(.fill.quaternary, in: .capsule)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(strings.featureLanguages)
-
-            VStack(spacing: 14) {
-                proof(
-                    symbol: "arrow.triangle.2.circlepath",
-                    title: strings.featureSync
-                )
-                proof(
-                    symbol: "globe.badge.chevron.backward",
-                    title: strings.featureLanguages
-                )
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    /// One line of evidence: a small glyph and a sentence. Two, not three — a
-    /// list on a splash screen stops being read at the third item.
-    private func proof(symbol: String, title: String) -> some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: symbol)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(preferences.tint)
-                .frame(width: 20)
-                .padding(.top, 1)
-
-            Text(title)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     // MARK: Actions
 
     private var actions: some View {
-        VStack(spacing: 14) {
-            Button {
-                Task {
-                    error = await model.auth.signIn()
-                    if error == nil { await model.didSignIn() }
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    if model.auth.isSigningIn {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
-                    } else {
-                        Image("GoogleG")
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFit()
-                            .frame(width: 18, height: 18)
-                            .padding(6)
-                            .background(.white, in: .circle)
-                            .accessibilityHidden(true)
-                    }
-
-                    Text(strings.signInWithGoogle)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.white)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
+        VStack(spacing: 18) {
+            // Apple's own button, when the build can sign it. On a build without
+            // the capability there is no honest state for it to sit in, so the
+            // space goes to the one option that works.
+            if AppleSignIn.isAvailable {
+                appleButton
             }
-            .buttonStyle(.glassProminent)
-            .tint(preferences.tint)
-            .controlSize(.large)
-            .disabled(model.auth.isSigningIn || !AuthSession.isAvailable)
+
+            googleButton
+
+            Text(strings.signInFootnote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
 
             consentLine
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+            #if DEBUG
+            if !AppleSignIn.isAvailable {
+                Text("Sign in with Apple is built in but unsigned: a personal team cannot carry the capability.")
+                    .font(.caption2)
+                    .foregroundStyle(.quaternary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            #endif
+        }
+    }
+
+    /// The system button. Apple draws it, Apple's rules apply: the dark-mode
+    /// style is the outlined one so it does not read as a second solid white
+    /// pill above Google.
+    private var appleButton: some View {
+        SignInWithAppleButton(.signIn) { request in
+            request.requestedScopes = [.fullName, .email]
+        } onCompletion: { result in
+            handleApple(result)
+        }
+        .signInWithAppleButtonStyle(colorScheme == .dark ? .whiteOutline : .black)
+        .frame(height: 54)
+        .clipShape(.rect(cornerRadius: 14))
+        .disabled(model.auth.isSigningIn)
+        .accessibilityIdentifier("signInWithApple")
+    }
+
+    private var googleButton: some View {
+        Button {
+            Task {
+                error = await model.auth.signIn()
+                if error == nil { await model.didSignIn() }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                if model.auth.isSigningIn {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image("GoogleG")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 19, height: 19)
+                        .padding(5)
+                        .background(.white, in: .circle)
+                        .accessibilityHidden(true)
+                }
+
+                Text(strings.signInWithGoogle)
+                    .fontWeight(.semibold)
+            }
+            .frame(maxWidth: .infinity, minHeight: 54)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(colorScheme == .dark ? .black : .white)
+        .background(colorScheme == .dark ? .white : .black, in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(.white.opacity(colorScheme == .dark ? 0 : 0.12), lineWidth: 0.5)
+        }
+        .disabled(model.auth.isSigningIn || !AuthSession.isAvailable)
+        .opacity(AuthSession.isAvailable ? 1 : 0.5)
+    }
+
+    private func handleApple(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .failure(let failure):
+            if (failure as NSError).code == ASAuthorizationError.canceled.rawValue { return }
+            error = failure.localizedDescription
+        case .success(let authorization):
+            guard
+                let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                let data = credential.identityToken,
+                let token = String(data: data, encoding: .utf8)
+            else {
+                error = "Apple did not return an identity token."
+                return
+            }
+
+            let name = [credential.fullName?.givenName, credential.fullName?.familyName]
+                .compactMap { $0 }
+                .joined(separator: " ")
+
+            Task {
+                error = await model.auth.signInWithApple(
+                    identityToken: token,
+                    name: name,
+                    email: credential.email
+                )
+                if error == nil { await model.didSignIn() }
+            }
         }
     }
 
@@ -255,6 +301,18 @@ struct SignInView: View {
             return attributed
         }
         return AttributedString(raw.replacingOccurrences(of: "**", with: ""))
+    }
+}
+
+/// Whether this build was signed with the Sign in with Apple capability.
+/// Personal development teams cannot sign it; a paid team can.
+enum AppleSignIn {
+    static var isAvailable: Bool {
+        #if APPLE_SIGN_IN
+        true
+        #else
+        false
+        #endif
     }
 }
 

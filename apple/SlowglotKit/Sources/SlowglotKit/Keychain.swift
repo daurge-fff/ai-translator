@@ -26,6 +26,7 @@ public struct Keychain: Sendable {
         case email = "google.email"
         case displayName = "google.display.name"
         case avatarURL = "google.avatar.url"
+        case provider = "auth.provider"
         case deviceID = "device.id"
     }
 
@@ -77,6 +78,7 @@ public struct Keychain: Sendable {
         remove(.email)
         remove(.displayName)
         remove(.avatarURL)
+        remove(.provider)
     }
 
     /// Every key this service owns. Only tests use it.

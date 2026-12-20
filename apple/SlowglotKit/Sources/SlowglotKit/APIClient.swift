@@ -221,12 +221,35 @@ public actor APIClient {
 
     // MARK: Admin
 
+    /// Exchanges a verified Apple identity token for a server session. The
+    /// session token is what the app stores and sends as the bearer from then
+    /// on; Apple identity tokens are short-lived and have no refresh flow.
+    public func appleSession(identityToken: String, name: String?) async throws -> AppleSession {
+        try await request(
+            "POST",
+            "/api/auth/apple",
+            body: AppleAuthRequest(identityToken: identityToken, name: name)
+        )
+    }
+
     public func sendNotification(_ request: NotificationRequest) async throws {
         _ = try await send("POST", "/api/notifications/send", body: request)
     }
 
     public func dismissIncident(id: String) async throws {
         _ = try await send("POST", "/api/admin/incidents/\(id)/dismiss")
+    }
+
+    public func deleteIncident(id: String) async throws {
+        _ = try await send("DELETE", "/api/admin/incidents/\(id)")
+    }
+
+    public func deleteIncidents(ids: [String]) async throws {
+        _ = try await send("POST", "/api/admin/incidents/delete", body: IncidentBulkDelete(ids: ids))
+    }
+
+    public func clearIncidents() async throws {
+        _ = try await send("DELETE", "/api/admin/incidents")
     }
 
     public func incidents() async throws -> [Incident] {

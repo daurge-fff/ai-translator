@@ -58,6 +58,7 @@ public final class AuthSession {
 
     private let keychain: Keychain
     private var idToken: String?
+    private let api = APIClient()
 
     public init(keychain: Keychain = .shared) {
         self.keychain = keychain
@@ -107,6 +108,14 @@ public final class AuthSession {
             idToken = storedToken.flatMap { $0.isEmpty ? nil : $0 }
         }
 
+        // An Apple session is a server token. Apple gives a native app no
+        // refresh token, so there is nothing to restore from an SDK: the stored
+        // session is used until the server rejects it.
+        if keychain.string(for: .provider) == "apple" {
+            if idToken == nil { state = .signedOut }
+            return
+        }
+
         #if canImport(GoogleSignIn)
         guard Self.isAvailable else {
             if state == .restoring { state = .signedOut }
@@ -131,6 +140,10 @@ public final class AuthSession {
     /// The handler `APIClient` calls on 401. Returns a fresh token, or nil when
     /// the user has to sign in again.
     public func renewedToken() async -> String? {
+        if keychain.string(for: .provider) == "apple" {
+            needsSignIn = true
+            return nil
+        }
         #if canImport(GoogleSignIn)
         guard Self.isAvailable, GIDSignIn.sharedInstance.hasPreviousSignIn() else {
             needsSignIn = true
@@ -178,6 +191,7 @@ public final class AuthSession {
             }
             persist(signedIn.profile)
             persistToken(signedIn.token)
+            keychain.set("google", for: .provider)
             idToken = signedIn.token
             needsSignIn = false
             state = .signedIn(signedIn.profile)
@@ -192,6 +206,39 @@ public final class AuthSession {
         #else
         return "Google sign-in is not part of this build."
         #endif
+    }
+
+    /// Exchanges an Apple identity token for a server session and stores it.
+    /// The server owns the long-lived token; Apple only signs the credential
+    /// that starts the exchange.
+    public func signInWithApple(identityToken: String, name: String, email: String?) async -> String? {
+        isSigningIn = true
+        lastError = nil
+        defer { isSigningIn = false }
+
+        do {
+            let session = try await api.appleSession(
+                identityToken: identityToken,
+                name: name.isEmpty ? nil : name
+            )
+            let displayEmail = (email?.isEmpty == false ? email! : session.email)
+            let displayName = name.isEmpty
+                ? (session.name.isEmpty ? "Apple ID" : session.name)
+                : name
+            let profile = UserProfile(email: displayEmail, displayName: displayName)
+
+            persist(profile)
+            persistToken(session.token)
+            keychain.set("apple", for: .provider)
+            idToken = session.token
+            needsSignIn = false
+            state = .signedIn(profile)
+            return nil
+        } catch {
+            let message = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            lastError = message
+            return message
+        }
     }
 
     /// Ends the session. The device identifier survives: it identifies the

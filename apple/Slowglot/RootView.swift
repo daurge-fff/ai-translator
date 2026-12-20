@@ -75,10 +75,9 @@ struct RootView: View {
         // content instead of insetting it, so only the wide layout opts in.
         .modifier(AdaptiveTabChrome(isWide: sizeClass == .regular))
         #endif
-        .overlay(alignment: .top) {
+        .safeAreaInset(edge: .top, spacing: 8) {
             BannerHost()
                 .padding(.horizontal)
-                .padding(.top, 8)
         }
     }
 }
@@ -89,8 +88,6 @@ struct RootView: View {
 private struct BannerHost: View {
     @Environment(AppModel.self) private var model
     @State private var dismissedBan = false
-    @State private var isSigningIn = false
-    @State private var signInFailure: String?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -113,11 +110,15 @@ private struct BannerHost: View {
                 Banner(
                     symbol: "key.slash",
                     title: model.strings.sessionExpiredTitle,
-                    message: signInFailure ?? model.strings.sessionExpiredMessage,
+                    message: model.strings.sessionExpiredMessage,
                     tint: .orange,
-                    action: isSigningIn ? nil : model.strings.signInAction
+                    action: model.strings.signInAction
                 ) {
-                    Task { await signInAgain() }
+                    // Sign out and show the login screen so the person can pick
+                    // Apple or Google; a silent Google renewal is exactly what
+                    // just failed.
+                    model.auth.signOut()
+                    model.didSignOut()
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -127,18 +128,6 @@ private struct BannerHost: View {
         .onChange(of: model.ban.banned) { _, banned in
             if banned { dismissedBan = false }
         }
-    }
-
-    private func signInAgain() async {
-        guard !isSigningIn else { return }
-        isSigningIn = true
-        defer { isSigningIn = false }
-        if let failure = await model.auth.signIn() {
-            signInFailure = failure
-            return
-        }
-        signInFailure = nil
-        await model.didSignIn()
     }
 }
 
