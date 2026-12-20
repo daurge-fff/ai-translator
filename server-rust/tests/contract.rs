@@ -144,6 +144,18 @@ async fn missing_authorization_is_401_without_bypass() {
 }
 
 #[tokio::test]
+async fn me_reports_the_account_behind_the_token() {
+    // The bypass user is the mock account; the shape is what the app reads to
+    // put a name and a face on the profile row after a restore.
+    let (status, body) = get(app().await, "/api/auth/me").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.get("email").and_then(Value::as_str).is_some());
+    assert!(body.get("name").and_then(Value::as_str).is_some());
+    assert!(body.get("avatar").and_then(Value::as_str).is_some());
+    assert!(body.get("isAdmin").is_some());
+}
+
+#[tokio::test]
 async fn ban_status_is_false_for_clean_user() {
     let (status, body) = get(app().await, "/api/ban/status").await;
     assert_eq!(status, StatusCode::OK);

@@ -108,6 +108,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/translate/predict", post(routes::predict_route))
         .route("/config", get(routes::config))
         .route("/ban/status", get(routes::ban_status))
+        .route("/auth/me", get(routes::me))
         .route(
             "/history",
             get(routes::history_list)

@@ -188,6 +188,11 @@ pub struct AdminUser {
     /// Device model when an incident reported one, else the email or device id.
     #[serde(default)]
     pub name: String,
+    /// The provider's profile picture, empty when none was ever seen. Google
+    /// sends it with every verified ID token, so it is captured on any request
+    /// and kept out of the token itself.
+    #[serde(default)]
+    pub avatar: String,
     /// RFC 3339 timestamp of the newest activity the store holds. Empty when no
     /// source carried a timestamp.
     #[serde(default)]
@@ -258,6 +263,7 @@ struct UserRow {
     email: String,
     device_id: String,
     name: String,
+    avatar: String,
     last_seen: String,
     translations: u64,
     incidents: u64,
@@ -277,6 +283,18 @@ struct Inner {
     /// withholds the address). Apple sends no email on repeat sign-ins, so the
     /// first verified address has to be remembered or the account would split.
     apple_identities: HashMap<String, String>,
+    /// Lowercase email → the provider profile last seen for it. Google ships
+    /// the picture only inside the ID token, so it has to be kept here to be
+    /// shown later, when no token is at hand.
+    profiles: HashMap<String, Profile>,
+}
+
+/// A provider profile as last reported. Only what the admin list and the
+/// account row need: a display name and a picture URL.
+#[derive(Debug, Clone, Default)]
+pub struct Profile {
+    pub name: String,
+    pub avatar: String,
 }
 
 /// Durable store: reads are served from memory, every mutation is also
@@ -389,6 +407,7 @@ fn row_for<'a>(
         email: email.trim().to_string(),
         device_id: device_id.trim().to_string(),
         name: String::new(),
+        avatar: String::new(),
         last_seen: String::new(),
         translations: 0,
         incidents: 0,
@@ -633,6 +652,57 @@ impl Store {
         }
     }
 
+    /// Remembers the provider profile for an account. Called from the auth
+    /// middleware, so the picture from a Google ID token survives the request
+    /// that carried it. Unchanged profiles return before touching MongoDB.
+    pub async fn touch_profile(&self, email: &str, name: &str, avatar: &str) {
+        let email = email.trim();
+        if email.is_empty() || (name.trim().is_empty() && avatar.trim().is_empty()) {
+            return;
+        }
+        let key = email_key(email);
+        let profile = Profile {
+            name: name.trim().to_string(),
+            avatar: avatar.trim().to_string(),
+        };
+        {
+            let mut inner = self.inner.write().await;
+            match inner.profiles.get(&key) {
+                Some(existing)
+                    if existing.avatar == profile.avatar && existing.name == profile.name =>
+                {
+                    return;
+                }
+                _ => {}
+            }
+            inner.profiles.insert(key.clone(), profile.clone());
+        }
+        if let Some(mongo) = &self.mongo {
+            let document = doc! {
+                "_key": &key,
+                "email": email,
+                "name": &profile.name,
+                "avatar": &profile.avatar,
+                "updatedAt": now_iso(),
+            };
+            if let Err(err) = mongo
+                .db
+                .collection::<Document>("profiles")
+                .replace_one(doc! { "_key": &key }, document)
+                .upsert(true)
+                .await
+            {
+                tracing::error!("store: profile persist failed: {err}");
+            }
+        }
+    }
+
+    /// The provider profile last seen for an account, if any.
+    pub async fn profile(&self, email: &str) -> Option<Profile> {
+        let key = email_key(email);
+        self.inner.read().await.profiles.get(&key).cloned()
+    }
+
     // ── Usage accounting ────────────────────────────────────────────────────
 
     /// Appends one successful translation to the bounded usage ring.
@@ -664,6 +734,7 @@ impl Store {
             "incidents": inner.incidents.len(),
             "usageRecords": inner.usage.len(),
             "appleIdentities": inner.apple_identities.len(),
+            "profiles": inner.profiles.len(),
         })
     }
 
@@ -1335,8 +1406,21 @@ impl Store {
         F: Fn(&str) -> bool,
     {
         let inner = self.inner.read().await;
-        let rows = collect_rows(&inner);
+        let mut rows = collect_rows(&inner);
         let usage_by_user = usage_by_email(&inner);
+
+        // Names and pictures come from the auth middleware, not from history:
+        // a row that has activity gets the face the provider reported.
+        for (key, profile) in &inner.profiles {
+            if let Some(row) = rows.get_mut(key) {
+                if !profile.avatar.is_empty() {
+                    row.avatar = profile.avatar.clone();
+                }
+                if row.name.is_empty() && !profile.name.is_empty() {
+                    row.name = profile.name.clone();
+                }
+            }
+        }
 
         // Active bans, evaluated the same way the translator evaluates them.
         let mut banned_emails: HashSet<String> = HashSet::new();
@@ -1394,6 +1478,7 @@ impl Store {
                     email: row.email,
                     device_id: row.device_id,
                     name,
+                    avatar: row.avatar,
                     last_seen: row.last_seen,
                     translations: row.translations,
                     incidents: row.incidents,
@@ -1602,6 +1687,14 @@ impl Store {
             .try_collect()
             .await?;
 
+        let profile_docs: Vec<Document> = mongo
+            .db
+            .collection::<Document>("profiles")
+            .find(doc! {})
+            .await?
+            .try_collect()
+            .await?;
+
         // Tolerant on purpose: one malformed row must not stop bans and
         // notifications from coming back after a restart.
         let apple_identities: Vec<(String, String)> = identity_docs
@@ -1620,6 +1713,27 @@ impl Store {
             })
             .collect();
 
+        let profiles: Vec<(String, Profile)> = profile_docs
+            .into_iter()
+            .filter_map(|document| {
+                let key = document
+                    .get_str("_key")
+                    .ok()
+                    .or_else(|| document.get_str("email").ok())?
+                    .to_lowercase();
+                if key.is_empty() {
+                    return None;
+                }
+                Some((
+                    key,
+                    Profile {
+                        name: document.get_str("name").unwrap_or_default().to_string(),
+                        avatar: document.get_str("avatar").unwrap_or_default().to_string(),
+                    },
+                ))
+            })
+            .collect();
+
         let mut inner = self.inner.write().await;
         for ban in bans {
             inner.bans.insert(ban_key(&ban.kind, &ban.value), ban);
@@ -1632,16 +1746,20 @@ impl Store {
         for (sub, identity) in apple_identities {
             inner.apple_identities.insert(sub, identity);
         }
+        for (key, profile) in profiles {
+            inner.profiles.insert(key, profile);
+        }
         inner.notifications = notifications;
         inner.incidents = incidents;
 
         tracing::info!(
-            "store: loaded {} bans, {} warnings, {} notifications, {} incidents, {} apple identities",
+            "store: loaded {} bans, {} warnings, {} notifications, {} incidents, {} apple identities, {} profiles",
             inner.bans.len(),
             inner.warnings.len(),
             inner.notifications.len(),
             inner.incidents.len(),
-            inner.apple_identities.len()
+            inner.apple_identities.len(),
+            inner.profiles.len()
         );
 
         Ok(())
@@ -1729,6 +1847,40 @@ mod tests {
             read_by: Vec::new(),
             sent_by: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_verified_profile_supplies_the_face_and_the_name() {
+        let store = Store::connect(&config()).await;
+        // Activity is what puts an account in the list; the profile only
+        // decorates the row.
+        store
+            .put_history("user@example.com", history("a", "2026-12-01T10:00:00.000Z"))
+            .await;
+        store
+            .touch_profile(
+                "User@Example.com",
+                "Ada Lovelace",
+                "https://lh3.googleusercontent.com/a/ada",
+            )
+            .await;
+
+        let users = store.admin_users(None, MAX_ADMIN_USERS, |_| false).await;
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].avatar, "https://lh3.googleusercontent.com/a/ada");
+        assert_eq!(users[0].name, "Ada Lovelace");
+
+        // A second report of the same profile is a no-op and must not disturb
+        // the stored row.
+        store
+            .touch_profile(
+                "user@example.com",
+                "Ada Lovelace",
+                "https://lh3.googleusercontent.com/a/ada",
+            )
+            .await;
+        let again = store.admin_users(None, MAX_ADMIN_USERS, |_| false).await;
+        assert_eq!(again[0].avatar, "https://lh3.googleusercontent.com/a/ada");
     }
 
     #[tokio::test]

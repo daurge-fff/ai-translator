@@ -325,6 +325,33 @@ pub async fn ban_status(
     }
 }
 
+/// The account behind the current token: what the app should put on the profile
+/// row. The avatar is kept by the store because it only arrives inside a Google
+/// ID token, and a restored session has no token to read it from.
+pub async fn me(State(state): State<Arc<AppState>>, Extension(user): Extension<User>) -> Json<Value> {
+    let stored = if user.email.is_empty() {
+        None
+    } else {
+        state.store.profile(&user.email).await
+    };
+    let name = match (&stored, user.name.is_empty()) {
+        (Some(profile), _) if !profile.name.is_empty() => profile.name.clone(),
+        (_, false) => user.name.clone(),
+        _ => user.email.clone(),
+    };
+    let avatar = match (&stored, user.avatar.is_empty()) {
+        (Some(profile), _) if !profile.avatar.is_empty() => profile.avatar.clone(),
+        (_, false) => user.avatar.clone(),
+        _ => String::new(),
+    };
+    Json(json!({
+        "email": user.email,
+        "name": name,
+        "avatar": avatar,
+        "isAdmin": user.is_admin,
+    }))
+}
+
 
 // ── History ─────────────────────────────────────────────────────────────────
 

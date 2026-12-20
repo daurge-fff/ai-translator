@@ -357,6 +357,15 @@ pub async fn require_auth(
     if user.is_admin {
         tracing::info!("[AUTH] email={} isAdmin=true", user.email);
     }
+    // The picture lives in the Google ID token only, so this request is the
+    // only chance to keep it: by the time the admin list renders, no token is
+    // at hand. The store returns immediately when nothing changed.
+    if !user.email.is_empty() && !user.avatar.is_empty() {
+        state
+            .store
+            .touch_profile(&user.email, &user.name, &user.avatar)
+            .await;
+    }
     request.extensions_mut().insert(user);
     next.run(request).await
 }
