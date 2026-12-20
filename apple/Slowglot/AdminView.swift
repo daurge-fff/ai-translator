@@ -51,6 +51,14 @@ struct AdminView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    AdminNotificationsView(strings: strings)
+                } label: {
+                    Label(strings.notificationsSent, systemImage: "paperplane.fill")
+                }
+            }
+
             if !activeIncidents.isEmpty {
                 Section {
                     ForEach(activeIncidents) { incident in
@@ -96,7 +104,7 @@ struct AdminView: View {
                 ProgressView().controlSize(.large)
             }
         }
-        .alert(strings.error, isPresented: Binding(
+        .alert(strings.adminActionFailedTitle, isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {

@@ -172,18 +172,38 @@ public struct AppNotification: Codable, Hashable, Sendable, Identifiable {
     public let title: String
     public let body: String
     public let createdAt: String
+    /// The user's inbox alone carries the reader's own state, and only there is
+    /// it meaningful: the same row is read for one account and not for another.
     public let isRead: Bool
+    /// The admin log's extra columns: who sent the message and who it went to.
+    /// Both endpoints decode into this type, so they stay optional.
+    public let sentBy: String?
+    public let targetEmail: String?
+    public let targetDeviceId: String?
 
-    public init(id: String, title: String, body: String, createdAt: String = "", isRead: Bool = false) {
+    public init(
+        id: String,
+        title: String,
+        body: String,
+        createdAt: String = "",
+        isRead: Bool = false,
+        sentBy: String? = nil,
+        targetEmail: String? = nil,
+        targetDeviceId: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.body = body
         self.createdAt = createdAt
         self.isRead = isRead
+        self.sentBy = sentBy
+        self.targetEmail = targetEmail
+        self.targetDeviceId = targetDeviceId
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, body, createdAt, isRead
+        case sentBy, targetEmail, targetDeviceId
     }
 
     public init(from decoder: Decoder) throws {
@@ -193,6 +213,15 @@ public struct AppNotification: Codable, Hashable, Sendable, Identifiable {
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         isRead = try c.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+
+        // Old records store an empty string where the newer ones store null.
+        // Normalising here lets "no target" mean everyone in one place.
+        let sender = try c.decodeIfPresent(String.self, forKey: .sentBy)
+        let email = try c.decodeIfPresent(String.self, forKey: .targetEmail)
+        let device = try c.decodeIfPresent(String.self, forKey: .targetDeviceId)
+        sentBy = sender?.isEmpty == false ? sender : nil
+        targetEmail = email?.isEmpty == false ? email : nil
+        targetDeviceId = device?.isEmpty == false ? device : nil
     }
 
     public var createdDate: Date? {

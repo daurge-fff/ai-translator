@@ -44,7 +44,11 @@ final class AppModel {
     var pendingContext: String?
 
     var ban: BanStatus = .clear
-    var unreadNotifications = 0
+    /// The signed-in account's inbox, newest first. Kept here rather than in the
+    /// notifications screen so the Profile row and the tab badge stay correct
+    /// after the sheet is closed.
+    var notifications: [AppNotification] = []
+    var unreadNotifications: Int { notifications.filter { !$0.isRead }.count }
     /// Nil until the first check finishes.
     var serverReachable: Bool?
     var isCheckingServer = false
@@ -63,11 +67,10 @@ final class AppModel {
         // A stale hour-old token is renewed once, transparently, before the user
         // ever sees a 401. The closure holds the session weakly: the client
         // outlives the view tree, the session is owned by the app model.
-        Task {
-            await api.setUnauthorizedHandler { [weak auth] in
-                await auth?.renewedToken()
-            }
+        let renew: @Sendable () async -> String? = { [weak auth] in
+            await auth?.renewedToken()
         }
+        Task { await api.setUnauthorizedHandler(renew) }
     }
 
     // MARK: Startup
@@ -115,17 +118,71 @@ final class AppModel {
     func didSignOut() {
         Task { await api.setIDToken(nil) }
         ban = .clear
-        unreadNotifications = 0
+        notifications = []
         selectedTab = .translate
     }
 
     func refreshServerState() async {
         async let banStatus = try? api.banStatus()
-        async let notifications = try? api.notifications()
+        async let inbox = try? api.notifications()
         ban = (await banStatus) ?? .clear
-        let list = (await notifications) ?? []
-        unreadNotifications = list.filter { !$0.isRead }.count
+        // A failed read keeps the last known inbox: the badge should not vanish
+        // because the network blinked.
+        if let inbox = await inbox { notifications = inbox }
         await checkServer()
+    }
+
+    // MARK: Notifications
+
+    /// Reloads the inbox without touching the ban or the reachability row, so
+    /// pull-to-refresh in the notifications screen is cheap.
+    func refreshNotifications() async {
+        notifications = (try? await api.notifications()) ?? notifications
+    }
+
+    /// Marks a notification read locally first and then tells the server. The
+    /// badge should drop the moment the row is tapped, not after a round trip.
+    func markNotificationRead(_ id: String) async {
+        guard let index = notifications.firstIndex(where: { $0.id == id }),
+              !notifications[index].isRead else { return }
+        notifications[index] = AppNotification(
+            id: notifications[index].id,
+            title: notifications[index].title,
+            body: notifications[index].body,
+            createdAt: notifications[index].createdAt,
+            isRead: true
+        )
+        try? await api.markNotificationRead(id)
+    }
+
+    /// Reads everything currently unread. One request per row is what the
+    /// backend offers, so they run together rather than in sequence.
+    func markAllNotificationsRead() async {
+        let unread = notifications.filter { !$0.isRead }
+        guard !unread.isEmpty else { return }
+        notifications = notifications.map {
+            AppNotification(
+                id: $0.id,
+                title: $0.title,
+                body: $0.body,
+                createdAt: $0.createdAt,
+                isRead: true
+            )
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for item in unread {
+                group.addTask { [api] in
+                    try? await api.markNotificationRead(item.id)
+                }
+            }
+        }
+    }
+
+    /// Removes one notification locally, then on the server. Used by the admin
+    /// log, where deleting is the only action.
+    func deleteNotification(_ id: String) async {
+        notifications.removeAll { $0.id == id }
+        try? await api.deleteNotification(id)
     }
 
     /// The reachability row in Profile. `health` is unauthenticated, so this

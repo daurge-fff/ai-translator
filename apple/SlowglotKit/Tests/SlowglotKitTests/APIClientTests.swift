@@ -63,6 +63,30 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(list.filter { !$0.isRead }.count, 1)
     }
 
+    // MARK: Notifications
+
+    func testAdminNotificationLogIsNewestFirstAndKeepsTheTarget() async throws {
+        let body = """
+        {"notifications":[
+          {"id":"old","title":"Old","body":"","createdAt":"2026-12-01T09:00:00.000Z","targetEmail":"a@b.c","sentBy":"admin@x.y","readBy":["a@b.c"]},
+          {"id":"new","title":"New","body":"","createdAt":"2026-12-07T09:00:00.000Z","targetDeviceId":"DEV-1","sentBy":"admin@x.y","readBy":[]}
+        ]}
+        """
+        let list = try await client([.ok(body)]).allNotifications()
+        XCTAssertEqual(list.first?.id, "new")
+        XCTAssertEqual(list.first?.targetDeviceId, "DEV-1")
+        XCTAssertEqual(list.last?.targetEmail, "a@b.c")
+    }
+
+    func testDeletingNotificationUsesTheAdminRoute() async throws {
+        let api = client([.ok(#"{"success":true}"#)])
+        try await api.deleteNotification("abc-123")
+
+        let sent = try XCTUnwrap(StubProtocol.lastRequest)
+        XCTAssertEqual(sent.httpMethod, "DELETE")
+        XCTAssertTrue(sent.url?.path.hasSuffix("/api/notifications/abc-123") ?? false)
+    }
+
     func testAccessControlFlattensThreeBanMaps() async throws {
         let body = """
         {"bannedUsers":{"a@b.c":{"reason":"Spam","type":"user"}},

@@ -90,7 +90,7 @@ public actor APIClient {
         request.setValue(deviceID, forHTTPHeaderField: "x-device-id")
         // Only for triage in the admin list: the device and the build a request
         // came from. Never used for a decision.
-        for (name, value) in Self.clientHeaders() {
+        for (name, value) in await Self.clientHeaders() {
             request.setValue(value, forHTTPHeaderField: name)
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -174,6 +174,17 @@ public actor APIClient {
         _ = try await send("POST", "/api/notifications/\(id)/read")
     }
 
+    /// Every notification the backend has sent, for the admin log. The user's
+    /// own list is `notifications()`; this one needs an administrator.
+    public func allNotifications() async throws -> [AppNotification] {
+        let envelope: NotificationsEnvelope = try await request("GET", "/api/notifications/all")
+        return envelope.notifications.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func deleteNotification(_ id: String) async throws {
+        _ = try await send("DELETE", "/api/notifications/\(id)")
+    }
+
     // MARK: History
 
     public func history() async throws -> [HistoryEntry] {
@@ -244,10 +255,11 @@ public actor APIClient {
     // MARK: Health
 
     /// The client identity sent with every request.
-    nonisolated private static func clientHeaders() -> [(String, String)] {
+    nonisolated private static func clientHeaders() async -> [(String, String)] {
         #if os(iOS)
-        let model = UIDevice.current.model
-        let os = UIDevice.current.systemVersion
+        let (model, os) = await MainActor.run {
+            (UIDevice.current.model, UIDevice.current.systemVersion)
+        }
         #elseif os(macOS)
         let model = "Mac"
         let os = ProcessInfo.processInfo.operatingSystemVersionString

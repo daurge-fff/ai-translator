@@ -94,6 +94,17 @@ struct ProfileScreen: View {
                         .foregroundStyle(.tint)
                         .padding(.leading, 8)
                 }
+
+                NavigationLink {
+                    NotificationsScreen(strings: strings)
+                } label: {
+                    Label {
+                        Text(strings.notifications)
+                    } icon: {
+                        SettingsIcon(symbol: "bell.badge.fill", tint: .red)
+                    }
+                }
+                .badge(model.unreadNotifications)
             } else {
                 Text("—")
                     .foregroundStyle(.secondary)
@@ -375,17 +386,22 @@ struct ProfileScreen: View {
 
 // MARK: - Rows
 
-/// The coloured rounded square every Settings row starts with.
+/// The coloured rounded square every Settings row starts with. Both the square
+/// and the glyph follow Dynamic Type: at accessibility sizes a 28pt fixed icon
+/// next to 40pt text looks like a sticker, and the system's own Settings icons
+/// grow with the text.
 private struct SettingsIcon: View {
     let symbol: String
     let tint: Color
 
+    @ScaledMetric(relativeTo: .footnote) private var side: CGFloat = 28
+
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(tint.gradient, in: .rect(cornerRadius: 7))
+            .frame(width: side, height: side)
+            .background(tint.gradient, in: .rect(cornerRadius: side * 0.25))
             .accessibilityHidden(true)
     }
 }
@@ -454,8 +470,11 @@ struct AvatarView: View {
 
     private var initials: some View {
         Text(profile.initials)
-            .font(.system(size: size * 0.36, weight: .semibold, design: .rounded))
+            .font(.title3.weight(.semibold))
             .foregroundStyle(.tint)
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .padding(size * 0.18)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.tint.opacity(0.15))
     }
