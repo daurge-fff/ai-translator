@@ -52,6 +52,93 @@ final class SlowglotKitTests: XCTestCase {
         XCTAssertEqual(Language.named("en-UK")?.displayName, "English (United Kingdom)")
     }
 
+    func testCatalogueCoversNearlyEveryLanguage() {
+        let catalogue = Language.all.filter { !$0.isAuto }
+        XCTAssertGreaterThanOrEqual(catalogue.count, 190, "the picker must not look like a shortlist")
+        XCTAssertLessThanOrEqual(catalogue.count, 220, "past a few hundred the picker stops being browsable")
+
+        XCTAssertEqual(Set(catalogue.map(\.code)).count, catalogue.count, "language codes must be unique")
+        for language in catalogue {
+            XCTAssertFalse(language.code.isEmpty)
+            XCTAssertFalse(language.name.isEmpty, "\(language.code) needs an English name")
+            XCTAssertFalse(language.nativeName.isEmpty, "\(language.name) needs a native name")
+        }
+
+        // Languages added with the wide catalogue: history rows and older
+        // builds stored any of the three labels, so all three must resolve.
+        // `nd` and `nr` are left out on purpose — they share a native name.
+        let added = ["ace", "ak", "as", "av", "ay", "ba", "bho", "br", "my", "ceb",
+                     "ny", "co", "dv", "doi", "eo", "ee", "fy", "gn", "ht", "ha",
+                     "haw", "hmn", "ig", "ilo", "jv", "rw", "gom", "kri", "ckb",
+                     "ky", "lo", "la", "ln", "lg", "mai", "mg", "mi", "mni", "lus",
+                     "ne", "or", "om", "qu", "sm", "sa", "gd", "nso", "st", "sn",
+                     "sd", "si", "so", "su", "tg", "tt", "ti", "ts", "tk", "ug",
+                     "xh", "yi", "yo", "zu"]
+        for code in added {
+            guard let language = Language.named(code) else {
+                XCTFail("\(code) is missing from the catalogue")
+                continue
+            }
+            XCTAssertEqual(language.code, code)
+            XCTAssertEqual(Language.named(language.name)?.code, code, "\(language.name) must resolve")
+            XCTAssertEqual(Language.named(language.nativeName)?.code, code, "\(language.nativeName) must resolve")
+        }
+    }
+
+    func testVariantsSitUnderTheirLanguageAndTheCanonicalOneLeads() {
+        let codes = Language.all.map(\.code)
+        func index(_ code: String) -> Int {
+            guard let position = codes.firstIndex(of: code) else {
+                XCTFail("\(code) is missing from the catalogue")
+                return 0
+            }
+            return position
+        }
+
+        let groups: [(canonical: String, variants: [String])] = [
+            ("en-US", ["en-AU", "en-CA", "en-IN", "en-PH", "en-UK"]),
+            ("pt-PT", ["pt-AO", "pt-BR"]),
+            ("ar", ["ar-AE", "ar-EG"]),
+            ("zh-CN", ["zh-HK", "zh-TW"]),
+            ("fr", ["fr-BE", "fr-CA", "fr-CH"]),
+            ("de", ["de-AT", "de-CH"]),
+            ("es", ["es-AR", "es-CL", "es-CO", "es-CU", "es-DO", "es-MX", "es-PR"]),
+            ("hi", ["hi-Latn"]),
+        ]
+
+        for group in groups {
+            let positions = ([group.canonical] + group.variants).map(index)
+            let contiguous = Array(positions[0]...(positions[0] + positions.count - 1))
+            XCTAssertEqual(positions, contiguous, "\(group.canonical) and its variants must sit together, canonical first")
+        }
+
+        // Fold the variants into their base name: what is left must read as one
+        // alphabetical list, so the picker never needs a second index.
+        let baseNames = Language.all
+            .filter { !$0.isAuto }
+            .map { $0.name.components(separatedBy: " (").first ?? $0.name }
+        var seen = Set<String>()
+        let firstAppearances = baseNames.filter { seen.insert($0).inserted }
+        XCTAssertEqual(firstAppearances, firstAppearances.sorted(), "languages must be sorted by English name")
+    }
+
+    func testUnknownLanguageDoesNotGetAnEnglishVoice() {
+        let unsupported = Language(code: "tlh", name: "Klingon", nativeName: "tlhIngan Hol", flag: "")
+        XCTAssertEqual(unsupported.speechLocale, "tlh")
+        XCTAssertNotEqual(unsupported.speechLocale, "en-US")
+
+        // Catalogue languages without a voice mapping keep their own code too.
+        XCTAssertEqual(Language.named("vo")?.speechLocale, "vo")
+        XCTAssertEqual(Language.named("eo")?.speechLocale, "eo")
+
+        // The mappings that existed before the catalogue grew still hold.
+        XCTAssertEqual(Language.named("ru")?.speechLocale, "ru-RU")
+        XCTAssertEqual(Language.named("en-UK")?.speechLocale, "en-GB")
+        XCTAssertEqual(Language.named("pt-PT")?.speechLocale, "pt-PT")
+        XCTAssertEqual(Language.named("no")?.speechLocale, "nb-NO")
+        XCTAssertEqual(Language.named("zu")?.speechLocale, "zu-ZA")
+    }
+
     // MARK: Decoding
 
     func testTranslationDecodesTheServerShape() throws {
