@@ -331,6 +331,18 @@ public final class AuthSession {
         } else {
             keychain.set(token, for: .idToken)
         }
+        #if DEBUG
+        // Claim *names* only, never values: enough to tell whether Google put a
+        // picture in this token, without writing anything personal to a log.
+        if let payload = token.split(separator: ".").dropFirst().first,
+           let data = Data(base64Encoded: String(payload)
+               .replacingOccurrences(of: "-", with: "+")
+               .replacingOccurrences(of: "_", with: "/")
+               .padding(toLength: ((payload.count + 3) / 4) * 4, withPad: "=", startingAt: 0)),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            print("[auth] id-token claims: \(object.keys.sorted().joined(separator: ","))")
+        }
+        #endif
     }
 
     #if canImport(GoogleSignIn)
@@ -415,7 +427,14 @@ public final class AuthSession {
                 continuation.resume(throwing: Self.noWindowError)
                 return
             }
-            GIDSignIn.sharedInstance.signIn(withPresenting: presenter) { result, error in
+            // `profile` is requested explicitly: without it Google issues an ID
+            // token with no `name` and no `picture`, which is why every account
+            // showed initials and the server had nothing to store.
+            GIDSignIn.sharedInstance.signIn(
+                withPresenting: presenter,
+                hint: nil,
+                additionalScopes: ["profile"]
+            ) { result, error in
                 Self.finish(result, error, continuation)
             }
             #elseif os(macOS)
@@ -423,7 +442,11 @@ public final class AuthSession {
                 continuation.resume(throwing: Self.noWindowError)
                 return
             }
-            GIDSignIn.sharedInstance.signIn(withPresenting: window) { result, error in
+            GIDSignIn.sharedInstance.signIn(
+                withPresenting: window,
+                hint: nil,
+                additionalScopes: ["profile"]
+            ) { result, error in
                 Self.finish(result, error, continuation)
             }
             #else
