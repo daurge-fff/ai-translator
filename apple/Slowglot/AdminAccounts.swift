@@ -446,10 +446,11 @@ struct AdminMessageForm: View {
 struct AdminStatTile: View {
     let value: String
     let label: String
+    let symbol: String
     let tint: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(value)
                 .font(.title2.weight(.semibold))
                 .monospacedDigit()
@@ -458,15 +459,16 @@ struct AdminStatTile: View {
             Text(label)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(.fill.quaternary.opacity(0.55), in: .rect(cornerRadius: 14))
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(tint)
-                .frame(width: 3)
-                .padding(.vertical, 12)
+        .background(.fill.quaternary.opacity(0.45), in: .rect(cornerRadius: 14))
+        .overlay(alignment: .topTrailing) {
+            Image(systemName: symbol)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(tint)
+                .padding(10)
         }
     }
 }

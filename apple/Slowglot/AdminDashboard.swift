@@ -354,6 +354,7 @@ struct AdminShareButton<Card: View>: View {
     var compact: Bool = false
     var size: CGFloat = 30
     /// A single incident is a square ticket; the dashboard is a 4:5 poster.
+    var cardWidth: CGFloat = 1080
     var cardHeight: CGFloat = 1350
     let card: () -> Card
 
@@ -363,12 +364,14 @@ struct AdminShareButton<Card: View>: View {
         filename: String,
         compact: Bool = false,
         size: CGFloat = 30,
+        cardWidth: CGFloat = 1080,
         cardHeight: CGFloat = 1350,
         @ViewBuilder card: @escaping () -> Card
     ) {
         self.filename = filename
         self.compact = compact
         self.size = size
+        self.cardWidth = cardWidth
         self.cardHeight = cardHeight
         self.card = card
     }
@@ -376,7 +379,7 @@ struct AdminShareButton<Card: View>: View {
     var body: some View {
         Button {
             let content = card()
-                .frame(width: 1080, height: cardHeight)
+                .frame(width: cardWidth, height: cardHeight)
                 .environment(\.colorScheme, .dark)
             guard let url = renderShareImage(content, name: filename) else { return }
             #if os(macOS)
@@ -638,19 +641,10 @@ struct AdminOverviewSection: View {
             .padding(.top, 8)
         }
         .padding(16)
-        .background {
-            RoundedRectangle(cornerRadius: 20)
-                .fill(
-                    LinearGradient(
-                        colors: [tint(for: metric).opacity(0.16), tint(for: metric).opacity(0.03)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        }
+        .background(.fill.quaternary.opacity(0.45), in: .rect(cornerRadius: 20))
         .overlay {
             RoundedRectangle(cornerRadius: 20)
-                .strokeBorder(.separator.opacity(0.35), lineWidth: 0.5)
+                .strokeBorder(.separator.opacity(0.3), lineWidth: 0.5)
         }
     }
 
@@ -670,22 +664,23 @@ struct AdminOverviewSection: View {
 
     private var tokensGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            AdminStatTile(value: compact(stats?.inputTokens), label: "Input tokens", tint: .blue)
-            AdminStatTile(value: compact(stats?.outputTokens), label: "Output tokens", tint: .purple)
+            AdminStatTile(value: compact(stats?.inputTokens), label: "Input tokens", symbol: "arrow.down.left", tint: .blue)
+            AdminStatTile(value: compact(stats?.outputTokens), label: "Output tokens", symbol: "arrow.up.right", tint: .purple)
             if let cost = stats?.costUsd, cost > 0 {
                 AdminStatTile(
                     value: cost.formatted(.currency(code: "USD")),
                     label: "Estimated cost",
+                    symbol: "dollarsign",
                     tint: .green
                 )
             } else {
                 // No price configured on the server: showing US$0.00 would be
                 // a claim, so the tile counts what the store does know.
-                AdminStatTile(value: perDay, label: "Translations / day", tint: .green)
+                AdminStatTile(value: perDay, label: "Translations / day", symbol: "calendar", tint: .green)
             }
-            AdminStatTile(value: "\(stats?.activeBans ?? bans.count)", label: "Active bans", tint: .red)
-            AdminStatTile(value: todayTranslations, label: "Translations today", tint: .orange)
-            AdminStatTile(value: "\(averageTokens) tok", label: "Avg / translation", tint: .indigo)
+            AdminStatTile(value: "\(stats?.activeBans ?? bans.count)", label: "Active bans", symbol: "nosign", tint: .red)
+            AdminStatTile(value: todayTranslations, label: "Translations today", symbol: "sun.max", tint: .orange)
+            AdminStatTile(value: "\(averageTokens) tok", label: "Avg / translation", symbol: "divide", tint: .indigo)
         }
     }
 
@@ -707,10 +702,6 @@ struct AdminOverviewSection: View {
         }
     }
 
-    private func compact(_ value: Int?) -> String {
-        guard let value else { return "—" }
-        return value.formatted(.number.notation(.compactName))
-    }
 
     private func shortDay(_ iso: String) -> String {
         guard let date = ISODate.parse(iso) else { return "" }
@@ -1000,4 +991,11 @@ struct AdminBlockedSummaryContent: View {
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
     }
+}
+
+/// Short form for a token count: 225K, 1.2M. Shared by the dashboard and the
+/// usage screen.
+func compact(_ value: Int?) -> String {
+    guard let value else { return "—" }
+    return value.formatted(.number.notation(.compactName))
 }

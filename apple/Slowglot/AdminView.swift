@@ -31,6 +31,7 @@ struct AdminView: View {
     @State private var expanded: Set<String> = []
     @State private var action: IncidentAction?
     @State private var tab: AdminTab = AdminTab(rawValue: DemoFlags.adminSection ?? "") ?? .overview
+    @State private var showingUsage = DemoFlags.adminUsage
 
     /// The four things an operator opens this screen for. One at a time, so
     /// none of them is buried under another.
@@ -82,6 +83,55 @@ struct AdminView: View {
         return activeIncidents.filter { $0.severity.lowercased() == severityFilter }
     }
 
+    /// The system search field belongs to the Accounts tab only: it is the one
+    /// place with rows to filter, and a search bar over a chart is decoration.
+    @ViewBuilder
+    private var content: some View {
+        if tab == .accounts {
+            #if os(iOS)
+            list.searchable(
+                text: $query,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search accounts"
+            )
+            #else
+            list.searchable(text: $query, prompt: "Search accounts")
+            #endif
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
+        List {
+            switch tab {
+            case .overview:
+                AdminOverviewSection(stats: stats, users: users, incidents: incidents, bans: bans)
+
+                Section {
+                    NavigationLink {
+                        AdminUsageView(strings: strings)
+                    } label: {
+                        Label("Token usage", systemImage: "chart.xyaxis.line")
+                    }
+
+                    NavigationLink {
+                        AdminNotificationsView(strings: strings)
+                    } label: {
+                        Label(strings.notificationsSent, systemImage: "paperplane.fill")
+                            .badge(notificationCount)
+                    }
+                }
+            case .accounts:
+                accountsSection
+            case .blocked:
+                blockedSection
+            case .bans:
+                bansSection
+            }
+        }
+    }
+
     /// A strip under the title instead of one long scroll: accounts and blocked
     /// attempts each get the whole screen, and neither is hidden below the fold.
     private var header: some View {
@@ -93,42 +143,10 @@ struct AdminView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityLabel("Admin section")
-
-            if tab == .accounts {
-                searchField
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(.bar)
-        .animation(.smooth(duration: 0.25), value: tab)
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Search accounts", text: $query)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 12))
     }
 
     @ToolbarContentBuilder
@@ -239,42 +257,25 @@ struct AdminView: View {
     }
 
     var body: some View {
-        List {
-            switch tab {
-            case .overview:
-                AdminOverviewSection(stats: stats, users: users, incidents: incidents, bans: bans)
-
-                Section {
-                    NavigationLink {
-                        AdminNotificationsView(strings: strings)
-                    } label: {
-                        Label(strings.notificationsSent, systemImage: "paperplane.fill")
-                            .badge(notificationCount)
-                    }
-                }
-            case .accounts:
-                accountsSection
-            case .blocked:
-                blockedSection
-            case .bans:
-                bansSection
-            }
+        content
+            .slowglotListChrome()
+            .tabBarContentInset()
+            .navigationTitle(strings.adminTitle)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .toolbar { toolbar }
+            .refreshable { await load() }
+            .task { await load() }
+        .navigationDestination(isPresented: $showingUsage) {
+            AdminUsageView(strings: strings)
         }
-        .slowglotListChrome()
-        .tabBarContentInset()
-        .navigationTitle(strings.adminTitle)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .safeAreaInset(edge: .top, spacing: 0) { header }
-        .toolbar { toolbar }
-        .refreshable { await load() }
-        .task { await load() }
-        .confirmationDialog(
-            "Delete all blocked attempts?",
-            isPresented: $showingDeleteAllIncidents,
-            titleVisibility: .visible
-        ) {
+            .confirmationDialog(
+                "Delete all blocked attempts?",
+                isPresented: $showingDeleteAllIncidents,
+                titleVisibility: .visible
+            ) {
             Button("Delete all", role: .destructive) {
                 Task { await clearIncidents() }
             }

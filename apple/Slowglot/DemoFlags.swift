@@ -76,6 +76,16 @@ enum DemoFlags {
         return nil
         #endif
     }
+    /// `-adminUsage` — pushes the token-usage screen from Admin, for screenshots
+    /// (DEBUG only).
+    static var adminUsage: Bool {
+        #if DEBUG
+        return contains("-adminUsage") || UserDefaults.standard.bool(forKey: "demo.adminUsage")
+        #else
+        return false
+        #endif
+    }
+
     /// `-openFirstIncident` — opens the newest blocked-attempt card, for
     /// screenshots of the expanded state (DEBUG only).
     static var openFirstIncident: Bool {

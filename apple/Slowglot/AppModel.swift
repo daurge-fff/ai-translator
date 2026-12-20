@@ -210,6 +210,19 @@ final class AppModel {
             AdminIncidentShareCard(incident: incident).frame(width: 1080, height: 1080),
             name: "share-incident"
         )
+
+        if let english = Language.all.first(where: { $0.code == "en-US" }),
+           let russian = Language.all.first(where: { $0.code == "ru" }) {
+            let translation = TranslationShareCard(
+                source: "Добрый вечер, столик у окна свободен?",
+                translation: "Good evening, is the table by the window free?",
+                sourceLanguage: russian,
+                targetLanguage: english,
+                situation: "Restaurant · polite"
+            )
+            .frame(width: 1200, height: 675)
+            _ = renderShareImage(translation, name: "share-translation")
+        }
     }
     #endif
 

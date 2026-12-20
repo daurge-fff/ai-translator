@@ -360,6 +360,63 @@ public struct AdminUsersEnvelope: Codable, Sendable {
     public let count: Int?
 }
 
+/// One column of the usage chart: a stretch of time and what it cost.
+public struct UsageBucket: Codable, Sendable, Hashable, Identifiable {
+    public let label: String
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let totalTokens: Int
+    public let costUsd: Double
+    public let translations: Int
+
+    public var id: String { label }
+
+    public init(
+        label: String,
+        inputTokens: Int,
+        outputTokens: Int,
+        totalTokens: Int,
+        costUsd: Double,
+        translations: Int
+    ) {
+        self.label = label
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.totalTokens = totalTokens
+        self.costUsd = costUsd
+        self.translations = translations
+    }
+}
+
+/// A zero-filled window of usage plus its totals.
+public struct UsageSeries: Codable, Sendable {
+    public let bucket: String
+    public let series: [UsageBucket]
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let totalTokens: Int
+    public let costUsd: Double
+    public let translations: Int
+
+    public init(
+        bucket: String,
+        series: [UsageBucket],
+        inputTokens: Int,
+        outputTokens: Int,
+        totalTokens: Int,
+        costUsd: Double,
+        translations: Int
+    ) {
+        self.bucket = bucket
+        self.series = series
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.totalTokens = totalTokens
+        self.costUsd = costUsd
+        self.translations = translations
+    }
+}
+
 /// The account behind the current token. The avatar is stored by the server
 /// because it only arrives inside a Google ID token, which a restored session
 /// no longer has.

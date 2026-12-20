@@ -121,5 +121,62 @@ enum DemoAdmin {
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
     }
+
+    /// A plausible usage window so the charts can be looked at without a server
+    /// that has been running for weeks.
+    static func usage(_ bucket: AdminUsageView.Bucket) -> UsageSeries {
+        let now = Date()
+        let count: Int
+        let format: String
+        let step: Calendar.Component
+        switch bucket {
+        case .hour:
+            count = 24
+            format = "yyyy-MM-dd'T'HH:00"
+            step = .hour
+        case .day:
+            count = 14
+            format = "yyyy-MM-dd"
+            step = .day
+        case .month:
+            count = 12
+            format = "yyyy-MM"
+            step = .month
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = format
+
+        var columns: [UsageBucket] = []
+        for offset in (0..<count).reversed() {
+            let date = Calendar(identifier: .gregorian)
+                .date(byAdding: step, value: -offset, to: now) ?? now
+            // A trend that grows over the window with a gentle weekly ripple,
+            // like real traffic, instead of a sawtooth.
+            let growth = 0.35 + 0.65 * (1 - Double(offset) / Double(max(count, 1)))
+            let wave = growth * (0.85 + 0.15 * sin(Double(offset) / 1.7))
+            let input = Int(900 * wave) + 120
+            let output = Int(Double(input) * 0.28)
+            columns.append(UsageBucket(
+                label: formatter.string(from: date),
+                inputTokens: input,
+                outputTokens: output,
+                totalTokens: input + output,
+                costUsd: Double(input + output) / 1_000_000 * 0.6,
+                translations: max(1, input / 90)
+            ))
+        }
+        return UsageSeries(
+            bucket: bucket.rawValue,
+            series: columns,
+            inputTokens: columns.reduce(0) { $0 + $1.inputTokens },
+            outputTokens: columns.reduce(0) { $0 + $1.outputTokens },
+            totalTokens: columns.reduce(0) { $0 + $1.totalTokens },
+            costUsd: columns.reduce(0) { $0 + $1.costUsd },
+            translations: columns.reduce(0) { $0 + $1.translations }
+        )
+    }
 }
 #endif

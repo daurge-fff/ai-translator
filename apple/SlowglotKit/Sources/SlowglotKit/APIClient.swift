@@ -285,6 +285,18 @@ public actor APIClient {
 
     // MARK: Admin accounts
 
+    /// Usage by hour, day or month, optionally for one account.
+    public func adminUsage(bucket: String, email: String? = nil, date: String? = nil) async throws -> UsageSeries {
+        var items = [URLQueryItem(name: "bucket", value: bucket)]
+        if let email, !email.trimmingCharacters(in: .whitespaces).isEmpty {
+            items.append(URLQueryItem(name: "email", value: email))
+        }
+        if let date, !date.isEmpty {
+            items.append(URLQueryItem(name: "date", value: date))
+        }
+        return try await request("GET", "/api/admin/usage", query: items)
+    }
+
     public func adminUsers(query: String? = nil) async throws -> [AdminUser] {
         var items: [URLQueryItem] = []
         if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty {
