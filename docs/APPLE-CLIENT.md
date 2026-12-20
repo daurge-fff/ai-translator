@@ -61,6 +61,10 @@ reads as native:
   `.glassEffect(.regular.interactive(), in: .circle)` for the microphone, which
   owns a drag gesture and cannot be a plain `Button`. Never paint a capsule,
   circle or fill behind a control by hand.
+- The composer is a vertical `TextField` with `.textFieldStyle(.plain)`, not a
+  `UIViewRepresentable`. It grows with its own text, so a wrapped paragraph
+  cannot run under the action row and the top inset is the same for one line or
+  five. `lineLimit(1...12)` bounds it; beyond that the field scrolls internally.
 - Glass control labels use `.primary` and `.tint(.primary)`: white on dark,
   black on light. The accent belongs to the brand surfaces, not to a button's
   text, and a secondary label inside glass is too faint on a phone.

@@ -33,6 +33,7 @@ struct TranslateScreen: View {
     @State private var copied = false
     @State private var speaking: Speaking?
     @State private var isEditing = false
+    @FocusState private var sourceFocused: Bool
     @State private var dictation = DictationController()
     @State private var dictationBase = ""
     @State private var dictationLocked = false
@@ -48,6 +49,7 @@ struct TranslateScreen: View {
     /// macOS branch tapping the page did nothing at all, which is why the caret
     /// stayed in the field.
     private func hideKeyboard() {
+        sourceFocused = false
         #if os(iOS)
         UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
@@ -235,10 +237,10 @@ struct TranslateScreen: View {
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.body.weight(.semibold))
-                    .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.glass)
             .tint(.primary)
+            .controlSize(.small)
             .disabled(sourceLang.isAuto)
             .accessibilityLabel(strings.swapLanguages)
 
@@ -285,15 +287,20 @@ struct TranslateScreen: View {
     /// are the loudest thing on screen.
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PlainTextEditor(
-                text: $sourceText,
-                font: .title2,
-                prompt: strings.sourcePlaceholder,
-                onFocusChange: { focused in
+            // The system field, grown vertically. It measures itself, so a
+            // wrapped paragraph can never run under the action row, and there
+            // is no UIKit view to keep in sync with SwiftUI's layout.
+            TextField(strings.sourcePlaceholder, text: $sourceText, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.title2)
+                .lineLimit(1...12)
+                .fixedSize(horizontal: false, vertical: true)
+                .focused($sourceFocused)
+                .padding(.top, 8)
+                .onChange(of: sourceFocused) { _, focused in
                     withAnimation(.snappy(duration: 0.2)) { isEditing = focused }
                 }
-            )
-            .accessibilityLabel(strings.sourcePlaceholder)
+                .accessibilityLabel(strings.sourcePlaceholder)
 
             // Pushes the actions to the floor of the panel, so an empty screen
             // does not look like a label floating in a box.
@@ -372,6 +379,7 @@ struct TranslateScreen: View {
                 } label: {
                     Label(strings.pasteAction, systemImage: "doc.on.clipboard")
                         .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -387,6 +395,7 @@ struct TranslateScreen: View {
                 } label: {
                     Image(systemName: speaking == .source ? "speaker.wave.2.fill" : "speaker.wave.2")
                         .font(.body.weight(.medium))
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -402,6 +411,7 @@ struct TranslateScreen: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.body.weight(.medium))
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -423,6 +433,7 @@ struct TranslateScreen: View {
     private var dictationButton: some View {
         DictationMicButton(
             strings: strings,
+            tint: preferences.tint,
             onPress: startDictation,
             onLock: lockDictation,
             onRelease: finishDictation
@@ -444,6 +455,7 @@ struct TranslateScreen: View {
                     .truncationMode(.tail)
             }
             .foregroundStyle(.primary)
+            .frame(minHeight: 24)
         }
         .buttonStyle(.glass)
         .tint(.primary)
@@ -496,6 +508,7 @@ struct TranslateScreen: View {
                 ShareLink(item: result) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.body.weight(.medium))
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -529,6 +542,7 @@ struct TranslateScreen: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
+                .frame(minHeight: 24)
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.glass)
@@ -777,6 +791,7 @@ struct TranslateScreen: View {
     /// cancelled when the bar takes the row.
     struct DictationMicButton: View {
         let strings: Strings
+        let tint: Color
         var onPress: () -> Void
         var onLock: () -> Void
         var onRelease: () -> Void
@@ -792,8 +807,8 @@ struct TranslateScreen: View {
             Image(systemName: "mic.fill")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
-                .padding(10)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(11)
+                .glassEffect(.regular.tint(tint).interactive(), in: .circle)
                 .frame(minWidth: 44, minHeight: 44)
                 .scaleEffect(isPressed ? 1.12 : 1)
                 .animation(.snappy(duration: 0.16), value: isPressed)
