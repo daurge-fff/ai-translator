@@ -158,6 +158,43 @@ struct Strings: Sendable {
     let bannedMessage: String
     let dismiss: String
 
+    // Inbox
+    let notifications: String
+    let notificationsEmptyTitle: String
+    let notificationsEmptyBody: String
+    let markAllRead: String
+    let notificationUnread: String
+    let notificationRead: String
+    // Sent log
+    let notificationsSent: String
+    let notificationsSentEmptyTitle: String
+    let notificationsSentEmptyBody: String
+    let notificationTargetAll: String
+    let notificationTargetEmail: String
+    let notificationTargetDevice: String
+    let sentBy: String
+    let deleteNotificationTitle: String
+    let deleteNotificationMessage: String
+
+    // Session
+    let sessionExpiredTitle: String
+    let sessionExpiredMessage: String
+    let signInAction: String
+    let signInFailedTitle: String
+    let adminActionFailedTitle: String
+
+    // Dictation
+    let dictationStart: String
+    let dictationPreparing: String
+    let dictationRecording: String
+    let dictationLocked: String
+    let dictationSlideToLock: String
+    let dictationCancel: String
+    let dictationFinish: String
+    let dictationMicrophoneDenied: String
+    let dictationSpeechDenied: String
+    let dictationUnavailable: String
+
     // Common
     let done: String
     let close: String

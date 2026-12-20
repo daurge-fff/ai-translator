@@ -186,6 +186,9 @@ private struct EditorRepresentable: NSViewRepresentable {
         textView.isRichText = false
         textView.textContainerInset = NSSize(width: 0, height: 8)
         textView.allowsUndo = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.textContainer?.widthTracksTextView = true
         return scroll
     }
 
@@ -195,12 +198,23 @@ private struct EditorRepresentable: NSViewRepresentable {
         if textView.string != text { textView.string = text }
         textView.font = font
         textView.textColor = textColor
-        if let layout = textView.layoutManager, let container = textView.textContainer {
-            layout.ensureLayout(for: container)
-            let used = layout.usedRect(for: container).height + textView.textContainerInset.height * 2
-            DispatchQueue.main.async {
-                if abs(used - scroll.frame.height) > 0.5 { onHeightChange(used) }
-            }
+
+        // `scrollableTextView()` starts with a zero-width container. Laying the
+        // text out before the scroll view has a width wraps every word and
+        // reports a height of several hundred points, which is what made the
+        // composer a tall empty slab on the Mac. Constrain the container to the
+        // width SwiftUI actually gave us before measuring.
+        let width = scroll.contentSize.width
+        guard width > 1,
+              let layout = textView.layoutManager,
+              let container = textView.textContainer else { return }
+        if abs(container.containerSize.width - width) > 0.5 {
+            container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        }
+        layout.ensureLayout(for: container)
+        let used = ceil(layout.usedRect(for: container).height) + textView.textContainerInset.height * 2
+        DispatchQueue.main.async {
+            if abs(used - scroll.frame.height) > 0.5 { onHeightChange(used) }
         }
     }
 

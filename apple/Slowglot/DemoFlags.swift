@@ -10,7 +10,13 @@ import SlowglotKit
 /// this file can change what a real user sees.
 enum DemoFlags {
     /// `-demoSession` — signed in with a fixed profile, no token.
-    static var demoSession: Bool { contains("-demoSession") }
+    static var demoSession: Bool {
+        #if DEBUG
+        return contains("-demoSession") || UserDefaults.standard.bool(forKey: "demo.session")
+        #else
+        return false
+        #endif
+    }
     /// `-appearance dark` / `light` / `system`
     static var appearance: String? { value(after: "-appearance") }
     /// `-interface ru` — forces the interface copy. The real app follows the
@@ -29,7 +35,13 @@ enum DemoFlags {
     }
 
     /// `-prefill` — text placed in the translator at launch.
-    static var prefill: String? { value(after: "-prefill") }
+    static var prefill: String? {
+        #if DEBUG
+        return value(after: "-prefill") ?? UserDefaults.standard.string(forKey: "demo.prefill")
+        #else
+        return nil
+        #endif
+    }
     /// `-signedOut` — shows the sign-in screen without touching the keychain.
     static var signedOut: Bool { contains("-signedOut") }
     /// `-seedSamples` — fills an empty store with a few realistic rows.
@@ -40,6 +52,15 @@ enum DemoFlags {
     static var document: String? { value(after: "-document") }
     /// `-sheet changelog` — pushes the changelog straight away.
     static var sheet: String? { value(after: "-sheet") }
+    /// `-dictationDemo` — shows the recording bar with synthetic levels, so the
+    /// animation can be inspected without a microphone (DEBUG only).
+    static var dictationDemo: Bool {
+        #if DEBUG
+        return contains("-dictationDemo") || UserDefaults.standard.bool(forKey: "demo.dictation")
+        #else
+        return false
+        #endif
+    }
 
     private static func contains(_ flag: String) -> Bool {
         #if DEBUG

@@ -33,6 +33,10 @@ struct TranslateScreen: View {
     @State private var copied = false
     @State private var speaking: Speaking?
     @State private var isEditing = false
+    @State private var dictation = DictationController()
+    @State private var dictationBase = ""
+    @State private var dictationLocked = false
+    @State private var translateAfterDictation = false
 
     private var strings: Strings { model.strings }
 
@@ -164,13 +168,31 @@ struct TranslateScreen: View {
         .onChange(of: model.handoff?.id) { _, _ in restoreHandoff() }
         .onChange(of: sourceLang) { _, _ in rememberPair() }
         .onChange(of: targetLang) { _, _ in rememberPair() }
+        .onChange(of: dictation.transcript) { _, spoken in
+            guard dictation.phase != .idle else { return }
+            sourceText = joiningDictation(base: dictationBase, spoken: spoken)
+        }
+        .onChange(of: dictation.phase) { _, phase in
+            guard phase == .idle else { return }
+            // The recognizer may deliver one last finalized phrase after `stop`,
+            // so the base text is only safe to drop once the engine is idle.
+            dictationLocked = false
+            dictationBase = ""
+            if translateAfterDictation {
+                translateAfterDictation = false
+                Task { await translateNow(force: true) }
+            }
+        }
         .onChange(of: model.pendingContext) { _, new in
             if let new, !new.isEmpty {
                 situation = new
                 model.pendingContext = nil
             }
         }
-        .onDisappear { Speech.stop() }
+        .onDisappear {
+            Speech.stop()
+            dictation.cancel()
+        }
     }
 
     // MARK: Canvas
@@ -280,13 +302,36 @@ struct TranslateScreen: View {
             // does not look like a label floating in a box.
             Spacer(minLength: 0)
 
-            composerControls
-                .padding(.top, 6)
+            ZStack(alignment: .trailing) {
+                // Kept mounted while recording: the drag that started the
+                // session is still live on this row, and removing it would
+                // cancel the release before it can finish or lock.
+                composerControls
+                    .opacity(dictation.phase == .idle && dictation.failure == nil ? 1 : 0)
+                    .accessibilityHidden(dictation.phase != .idle || dictation.failure != nil)
+
+                if dictation.phase != .idle || dictation.failure != nil {
+                    DictationBar(
+                        dictation: dictation,
+                        strings: strings,
+                        isLocked: dictationLocked,
+                        onCancel: cancelDictation,
+                        onFinish: finishDictation
+                    )
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.88, anchor: .bottomTrailing).combined(with: .opacity),
+                        removal: .scale(scale: 0.94, anchor: .bottomTrailing).combined(with: .opacity)
+                    ))
+                }
+            }
+            .animation(.snappy(duration: 0.28, extraBounce: 0.08), value: dictation.phase)
+            .animation(.snappy(duration: 0.28), value: dictation.failure == nil)
+            .padding(.top, 6)
         }
         .padding(16)
         .frame(
             maxWidth: .infinity,
-            minHeight: sourceText.isEmpty && !isEditing ? 300 : 0,
+            minHeight: sourceText.isEmpty && !isEditing && dictation.phase == .idle ? 300 : 0,
             alignment: .topLeading
         )
         .background {
@@ -300,6 +345,23 @@ struct TranslateScreen: View {
                     lineWidth: isEditing ? 1.2 : 0.5
                 )
         }
+        .overlay(alignment: .bottomTrailing) {
+            // Telegram's hint, and the only place the lock gesture is named.
+            // It is visible exactly while a hold is still cancellable.
+            if dictation.phase == .recording, !dictationLocked {
+                Label(strings.dictationSlideToLock, systemImage: "chevron.up")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.thinMaterial, in: .capsule)
+                    .padding(.trailing, 4)
+                    .offset(y: -62)
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: dictationLocked)
         .animation(.snappy(duration: 0.25), value: isEditing)
         .animation(.snappy(duration: 0.25), value: hasResult)
         .animation(.snappy(duration: 0.25), value: sourceText.isEmpty)
@@ -352,7 +414,22 @@ struct TranslateScreen: View {
             Spacer(minLength: 0)
 
             situationChip
+
+            if dictation.isAvailable {
+                dictationButton
+            }
         }
+    }
+
+    /// The microphone sits at the trailing edge, where the thumb is and where
+    /// the platform's own composers put it.
+    private var dictationButton: some View {
+        DictationMicButton(
+            strings: strings,
+            onPress: startDictation,
+            onLock: lockDictation,
+            onRelease: finishDictation
+        )
     }
 
     /// The situation as a chip rather than a full-width row: it is a modifier on
@@ -531,6 +608,15 @@ struct TranslateScreen: View {
         if let prefill = DemoFlags.prefill, sourceText.isEmpty {
             sourceText = prefill
         }
+        if DemoFlags.dictationDemo {
+            // A deterministic shape: loud, then quiet, like a sentence with
+            // pauses. The bar only needs levels to lay out and animate.
+            let levels = (0..<32).map { index -> CGFloat in
+                let x = Double(index) / 31
+                return CGFloat(0.18 + 0.62 * abs(sin(x * .pi * 2.4)) * (1 - 0.35 * x))
+            }
+            dictation.simulateRecording(elapsed: 7.4, levels: levels)
+        }
         #endif
 
         // A handoff from history carries its own pair and wins.
@@ -596,6 +682,9 @@ struct TranslateScreen: View {
 
     private func debouncedTranslate() async {
         guard preferences.autoTranslate else { return }
+        // While the microphone is open the text is still moving. The final
+        // transcript triggers one translation when recording stops.
+        guard dictation.phase == .idle else { return }
         guard !trimmedSource.isEmpty else {
             if !result.isEmpty { result = "" }
             errorMessage = nil
@@ -676,6 +765,135 @@ struct TranslateScreen: View {
             context.insert(record)
             HistorySync.save(record, context: context, api: model.api)
         }
+    }
+
+    // MARK: Dictation mic
+
+    /// Press and hold to dictate, slide up to lock, release to insert. A quick
+    /// tap locks immediately, so the same control also works hands-free.
+    ///
+    /// The gesture lives on the mic rather than on the bar because the finger
+    /// is still down when the bar appears. The composer keeps this view mounted
+    /// (it only fades out) so the drag receives its release instead of being
+    /// cancelled when the bar takes the row.
+    struct DictationMicButton: View {
+        let strings: Strings
+        var onPress: () -> Void
+        var onLock: () -> Void
+        var onRelease: () -> Void
+
+        @State private var startedAt: Date?
+        @State private var isPressed = false
+        @State private var lockedDuringGesture = false
+
+        private let lockThreshold: CGFloat = 44
+        private let tapWindow: TimeInterval = 0.35
+
+        var body: some View {
+            Image(systemName: "mic.fill")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tint)
+                .padding(7)
+                .background(.fill.quaternary, in: .circle)
+                .scaleEffect(isPressed ? 1.12 : 1)
+                .animation(.snappy(duration: 0.16), value: isPressed)
+                .contentShape(.circle)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if !isPressed {
+                                isPressed = true
+                                startedAt = Date()
+                                onPress()
+                            }
+                            if !lockedDuringGesture, value.translation.height < -lockThreshold {
+                                lockedDuringGesture = true
+                                onLock()
+                            }
+                        }
+                        .onEnded { value in
+                            let duration = Date().timeIntervalSince(startedAt ?? Date())
+                            isPressed = false
+                            defer {
+                                startedAt = nil
+                                lockedDuringGesture = false
+                            }
+                            guard !lockedDuringGesture else { return }
+                            if duration < tapWindow, value.translation.height > -lockThreshold {
+                                onLock()
+                            } else {
+                                onRelease()
+                            }
+                        }
+                )
+                .accessibilityElement()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(strings.dictationStart)
+                .accessibilityHint(strings.dictationSlideToLock)
+                .accessibilityAction {
+                    onPress()
+                    onLock()
+                }
+        }
+    }
+
+    // MARK: Dictation
+
+    /// The recognizer should listen in the language being translated from. On
+    /// `Auto` there is nothing to read, so the device language is the best guess.
+    private var dictationLocale: String {
+        sourceLang.isAuto
+            ? Locale.current.identifier(.bcp47)
+            : sourceLang.speechLocale
+    }
+
+    private func startDictation() {
+        guard dictation.isAvailable else { return }
+        hideKeyboard()
+        dictationBase = sourceText
+        dictationLocked = false
+        translateAfterDictation = false
+        dictation.reset()
+        dictation.start(locale: dictationLocale)
+    }
+
+    /// The finger crossed the lock threshold, or the control was tapped. From
+    /// here releasing does not stop the recording; only the bar's buttons do.
+    private func lockDictation() {
+        guard !dictationLocked else { return }
+        withAnimation(.snappy(duration: 0.2)) { dictationLocked = true }
+        Haptics.selection()
+    }
+
+    private func finishDictation() {
+        // A release before the permissions resolved has nothing to keep, and
+        // translating the old text because the mic was touched would be wrong.
+        guard dictation.phase != .preparing else {
+            cancelDictation()
+            return
+        }
+        dictationLocked = false
+        translateAfterDictation = preferences.autoTranslate
+        dictation.stop()
+    }
+
+    private func cancelDictation() {
+        translateAfterDictation = false
+        dictationLocked = false
+        let original = dictationBase
+        dictation.cancel()
+        sourceText = original
+        dictationBase = ""
+    }
+
+    /// Speech arrives in pieces and the field may already hold text. Keep the
+    /// original and rebuild from it, so a partial result never eats a sentence.
+    private func joiningDictation(base: String, spoken: String) -> String {
+        let words = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return base }
+        guard !base.isEmpty else { return words }
+        if base.hasSuffix(" ") || base.hasSuffix("\n") { return base + words }
+        return base + " " + words
     }
 
     // MARK: Speech
@@ -793,6 +1011,7 @@ private final class SpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
 }
 
 /// Haptics in one place so the pattern is the same everywhere.
+@MainActor
 enum Haptics {
     static func success() {
         #if os(iOS)
