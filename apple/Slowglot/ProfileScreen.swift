@@ -15,6 +15,8 @@ struct ProfileScreen: View {
     @State private var showingSignOut = false
     @State private var document: LegalDocument?
     @State private var showingChangelog = false
+    @State private var showingAdmin = false
+    @State private var showingNotifications = false
 
     private var strings: Strings { model.strings }
     private var version: String {
@@ -69,6 +71,12 @@ struct ProfileScreen: View {
         .navigationDestination(isPresented: $showingChangelog) {
             ChangelogView(strings: strings)
         }
+        .navigationDestination(isPresented: $showingAdmin) {
+            AdminView(strings: strings)
+        }
+        .navigationDestination(isPresented: $showingNotifications) {
+            NotificationsScreen(strings: strings)
+        }
         .task {
             await model.checkServer()
             #if DEBUG
@@ -77,6 +85,11 @@ struct ProfileScreen: View {
             }
             if DemoFlags.sheet == "changelog" {
                 showingChangelog = true
+            }
+            switch DemoFlags.screen?.lowercased() {
+            case "admin": showingAdmin = true
+            case "notifications": showingNotifications = true
+            default: break
             }
             #endif
         }

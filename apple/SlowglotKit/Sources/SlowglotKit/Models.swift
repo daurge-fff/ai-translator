@@ -244,6 +244,9 @@ public struct AdminUser: Codable, Hashable, Sendable, Identifiable {
     public let incidents: Int
     public let isBanned: Bool
     public let isAdmin: Bool
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    public let costUsd: Double?
 
     public var id: String { email.isEmpty ? deviceId : email }
 
@@ -255,7 +258,10 @@ public struct AdminUser: Codable, Hashable, Sendable, Identifiable {
         translations: Int,
         incidents: Int,
         isBanned: Bool,
-        isAdmin: Bool
+        isAdmin: Bool,
+        inputTokens: Int? = nil,
+        outputTokens: Int? = nil,
+        costUsd: Double? = nil
     ) {
         self.email = email
         self.deviceId = deviceId
@@ -265,6 +271,9 @@ public struct AdminUser: Codable, Hashable, Sendable, Identifiable {
         self.incidents = incidents
         self.isBanned = isBanned
         self.isAdmin = isAdmin
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.costUsd = costUsd
     }
 
     public var lastSeenDate: Date? { ISODate.parse(lastSeen) }
@@ -281,6 +290,9 @@ public struct AdminStats: Codable, Hashable, Sendable {
         public let date: String
         public let translations: Int
         public let incidents: Int
+        public let inputTokens: Int?
+        public let outputTokens: Int?
+        public let costUsd: Double?
         public var id: String { date }
     }
 
@@ -289,6 +301,10 @@ public struct AdminStats: Codable, Hashable, Sendable {
     public let incidents: Int
     public let activeBans: Int
     public let notifications: Int
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    public let totalTokens: Int?
+    public let costUsd: Double?
     public let generatedAt: String
     public let series: [Day]
 
@@ -298,6 +314,10 @@ public struct AdminStats: Codable, Hashable, Sendable {
         incidents: Int = 0,
         activeBans: Int = 0,
         notifications: Int = 0,
+        inputTokens: Int? = nil,
+        outputTokens: Int? = nil,
+        totalTokens: Int? = nil,
+        costUsd: Double? = nil,
         generatedAt: String = "",
         series: [Day] = []
     ) {
@@ -306,6 +326,10 @@ public struct AdminStats: Codable, Hashable, Sendable {
         self.incidents = incidents
         self.activeBans = activeBans
         self.notifications = notifications
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.totalTokens = totalTokens
+        self.costUsd = costUsd
         self.generatedAt = generatedAt
         self.series = series
     }

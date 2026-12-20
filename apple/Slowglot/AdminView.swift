@@ -18,6 +18,7 @@ struct AdminView: View {
     @State private var stats: AdminStats?
     @State private var notificationCount = 0
     @State private var query = ""
+    @State private var severityFilter = "all"
     @State private var selectedUser: AdminUser?
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -54,9 +55,14 @@ struct AdminView: View {
         incidents.filter { !$0.dismissed }
     }
 
+    private var filteredIncidents: [Incident] {
+        guard severityFilter != "all" else { return activeIncidents }
+        return activeIncidents.filter { $0.severity.lowercased() == severityFilter }
+    }
+
     var body: some View {
         List {
-            overviewSection
+            AdminOverviewSection(stats: stats, users: users, incidents: incidents, bans: bans)
             accountsSection
 
             Section {
@@ -69,18 +75,35 @@ struct AdminView: View {
 
             if !activeIncidents.isEmpty {
                 Section {
-                    ForEach(activeIncidents) { incident in
+                    AdminBlockedSummaryContent(incidents: activeIncidents, stats: stats)
+
+                    ForEach(filteredIncidents) { incident in
                         incidentRow(incident)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
                 } header: {
                     HStack {
                         Text("Blocked attempts")
                         Spacer()
-                        Text("\(activeIncidents.count)")
+                        Menu {
+                            Picker("Severity", selection: $severityFilter) {
+                                Text("All severities").tag("all")
+                                Text("Critical").tag("critical")
+                                Text("High").tag("high")
+                                Text("Medium").tag("medium")
+                                Text("Low").tag("low")
+                            }
+                        } label: {
+                            Text(severityFilter == "all" ? "All" : severityFilter.capitalized)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tint)
+                        }
+                        Text("\(filteredIncidents.count)")
                             .monospacedDigit()
                     }
                 } footer: {
-                    Text("Each row is a request the server refused before it reached the model. Expanding one shows the device and lets you act on it.")
+                    Text("Each row is a request the server refused before it reached the model. Expanding one shows the device, the score and the pattern, and lets you act on it.")
                 }
             }
 
@@ -140,49 +163,6 @@ struct AdminView: View {
         }
     }
 
-    private var overviewSection: some View {
-        Section {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                AdminStatTile(
-                    value: "\(stats?.users ?? users.count)",
-                    label: "Accounts",
-                    symbol: "person.2.fill",
-                    tint: .blue
-                )
-                AdminStatTile(
-                    value: stats.map { $0.translations.formatted() } ?? "—",
-                    label: "Translations",
-                    symbol: "character.bubble.fill",
-                    tint: .teal
-                )
-                AdminStatTile(
-                    value: "\(stats?.incidents ?? incidents.count)",
-                    label: "Blocked attempts",
-                    symbol: "shield.lefthalf.filled",
-                    tint: .orange
-                )
-                AdminStatTile(
-                    value: "\(stats?.activeBans ?? bans.count)",
-                    label: "Active bans",
-                    symbol: "nosign",
-                    tint: .red
-                )
-            }
-            .padding(.vertical, 2)
-
-            if let stats, !stats.series.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    AdminActivityChart(series: stats.series)
-                    Text("Translations, last 14 days")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        } header: {
-            Text("Overview")
-        }
-    }
-
     private var accountsSection: some View {
         Section {
             if users.isEmpty {
@@ -222,30 +202,28 @@ struct AdminView: View {
                 HStack(alignment: .top, spacing: 10) {
                     SeverityDot(severity: incident.severity)
 
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(incident.family?.replacingOccurrences(of: "_", with: " ") ?? incident.severity)
-                                .font(.caption.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.secondary)
                                 .textCase(.uppercase)
                             Spacer(minLength: 4)
                             if let score = incident.score {
-                                Text("\(score)")
-                                    .font(.caption2.monospacedDigit())
+                                Text("score \(score)")
+                                    .font(.caption.monospacedDigit())
                                     .foregroundStyle(.tertiary)
                             }
-                            // The server writes an ISO string; parse it rather
-                            // than rounding a timestamp to "now".
                             Text(ISODate.parse(incident.timestamp) ?? Date.distantPast,
                                  format: .dateTime.day().month().hour().minute())
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(.tertiary)
                         }
 
                         Text(incident.snippet)
-                            .font(.callout)
+                            .font(.body)
                             .foregroundStyle(.primary)
-                            .lineLimit(isOpen ? nil : 2)
+                            .lineLimit(isOpen ? nil : 3)
                             .multilineTextAlignment(.leading)
 
                         HStack(spacing: 6) {
@@ -256,9 +234,13 @@ struct AdminView: View {
                                 Text("·")
                                 Text(device)
                             }
+                            if !incident.ip.isEmpty {
+                                Text("·")
+                                Text(incident.ip)
+                            }
                             Spacer(minLength: 0)
                             Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                         }
                         .font(.caption)
@@ -275,7 +257,9 @@ struct AdminView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.vertical, 4)
+        .padding(12)
+        .background(.fill.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
+        .padding(.vertical, 2)
     }
 
     /// Everything an operator needs, each field selectable so an address or an
@@ -370,6 +354,10 @@ struct AdminView: View {
                     .font(.footnote)
             }
             .buttonStyle(.borderless)
+
+            AdminShareButton(filename: "incident-\(incident.id)") {
+                AdminIncidentShareCard(incident: incident)
+            }
         }
     }
 
@@ -443,7 +431,9 @@ struct AdminView: View {
             self.users = (loadedUsers?.isEmpty == false) ? loadedUsers! : derivedUsers()
             errorMessage = nil
         } catch {
-            errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            if !model.isDemoSession {
+                errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            }
             self.users = derivedUsers()
         }
     }

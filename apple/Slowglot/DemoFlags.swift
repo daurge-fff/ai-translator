@@ -47,11 +47,25 @@ enum DemoFlags {
     /// `-seedSamples` — fills an empty store with a few realistic rows.
     static var seedSamples: Bool { contains("-seedSamples") }
     /// `-tab history|contexts|profile|translate`
-    static var tab: String? { value(after: "-tab") }
+    static var tab: String? {
+        #if DEBUG
+        return value(after: "-tab") ?? UserDefaults.standard.string(forKey: "demo.tab")
+        #else
+        return nil
+        #endif
+    }
     /// `-document privacy|terms` — opens a legal document straight away.
     static var document: String? { value(after: "-document") }
     /// `-sheet changelog` — pushes the changelog straight away.
     static var sheet: String? { value(after: "-sheet") }
+    /// `-screen admin|notifications` — pushes a screen nested inside Profile.
+    static var screen: String? {
+        #if DEBUG
+        return value(after: "-screen") ?? UserDefaults.standard.string(forKey: "demo.screen")
+        #else
+        return nil
+        #endif
+    }
     /// `-dictationDemo` — shows the recording bar with synthetic levels, so the
     /// animation can be inspected without a microphone (DEBUG only).
     static var dictationDemo: Bool {
