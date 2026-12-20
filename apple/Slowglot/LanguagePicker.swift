@@ -138,10 +138,21 @@ struct SituationPickerSheet: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(strings.done) {
                     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let matched = ordered.first { $0.situation == text }?.title
+                    let previousText = selection
+                    let previousTitle = title
                     selection = text
                     // A saved situation keeps its title for the chip; free text
-                    // has no title and shows as itself.
-                    title = ordered.first { $0.situation == text }?.title ?? ""
+                    // has no title and shows as itself. If the sheet was merely
+                    // opened and closed, keep whatever title it already had.
+                    if let matched, !matched.isEmpty {
+                        title = matched
+                        SituationTitles.remember(matched, for: text)
+                    } else if text != previousText {
+                        title = ""
+                    } else {
+                        title = previousTitle
+                    }
                     dismiss()
                 }
             }

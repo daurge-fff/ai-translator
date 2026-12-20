@@ -490,7 +490,10 @@ struct TranslateScreen: View {
         let descriptor = FetchDescriptor<ContextTemplate>(
             predicate: #Predicate { $0.situation == text }
         )
-        return (try? context.fetch(descriptor))?.first?.title ?? ""
+        if let title = (try? context.fetch(descriptor))?.first?.title, !title.isEmpty {
+            return title
+        }
+        return SituationTitles.title(for: text)
     }
 
     // MARK: Result

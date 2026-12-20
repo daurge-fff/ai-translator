@@ -17,6 +17,30 @@ struct SituationHandoff: Hashable, Sendable {
     var text: String
 }
 
+/// Remembers which title belongs to a situation text. History stores the text
+/// only, so without this a preset reopened from History would lose its name.
+enum SituationTitles {
+    private static let key = "situation.titles"
+
+    static func remember(_ title: String, for text: String) {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, !cleanText.isEmpty else { return }
+
+        var map = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        map[cleanText] = cleanTitle
+        if map.count > 300 {
+            map = Dictionary(uniqueKeysWithValues: map.suffix(300))
+        }
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    static func title(for text: String) -> String {
+        let map = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        return map[text] ?? ""
+    }
+}
+
 /// A translation handed from History or Contexts to the translator.
 ///
 /// `result` is the point: reopening a history row shows the stored answer and

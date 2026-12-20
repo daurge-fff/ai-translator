@@ -172,6 +172,7 @@ struct ContextsScreen: View {
 
     /// Applies the situation and jumps to the translator.
     private func use(_ title: String, _ text: String) {
+        SituationTitles.remember(title, for: text)
         model.pendingContext = SituationHandoff(title: title, text: text)
         model.selectedTab = .translate
         Haptics.selection()
