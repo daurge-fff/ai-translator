@@ -132,6 +132,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/access-control", get(routes::admin_access_control))
         .route("/admin/users", get(routes::admin_users))
         .route("/admin/stats", get(routes::admin_stats))
+        .route("/admin/usage", get(routes::admin_usage))
         .route("/admin/bans", post(routes::admin_add_ban))
         .route(
             "/admin/bans/{kind}/{value}",

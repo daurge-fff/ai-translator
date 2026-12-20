@@ -581,6 +581,50 @@ pub async fn admin_stats(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct AdminUsageQuery {
+    /// `hour`, `day` or `month`; anything else is read as `day`.
+    pub bucket: Option<String>,
+    pub limit: Option<usize>,
+    /// Narrow to one account. Empty or absent means every account.
+    pub email: Option<String>,
+    /// A calendar day inside the wanted window: `2026-12-20` for a day of
+    /// hours, any day of the month for a month of days, any day of the year for
+    /// a year of months. Absent means the rolling window.
+    pub date: Option<String>,
+}
+
+/// Usage by hour, day or month, for the dashboard and for a single account.
+/// Admin only; the numbers come from the usage ring, not from a billing system.
+pub async fn admin_usage(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+    Query(query): Query<AdminUsageQuery>,
+) -> ApiResult<Json<Value>> {
+    require_admin(Some(&user))?;
+
+    let bucket = query.bucket.as_deref().unwrap_or("day");
+    let default_limit = match bucket {
+        "hour" => 24,
+        "month" => 12,
+        _ => 14,
+    };
+    let limit = query.limit.unwrap_or(default_limit).clamp(1, 365);
+
+    let anchor = query
+        .date
+        .as_deref()
+        .and_then(|value| chrono::NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d").ok());
+
+    let series = state
+        .store
+        .usage_series(bucket, limit, query.email.as_deref(), anchor)
+        .await;
+    Ok(Json(
+        serde_json::to_value(series).unwrap_or_else(|_| json!({})),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct AddBanRequest {
     pub value: String,
     #[serde(rename = "type")]

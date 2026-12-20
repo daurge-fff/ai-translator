@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use mongodb::bson::{doc, Document};
 use mongodb::{Client, Database};
 use serde::{Deserialize, Serialize};
@@ -256,6 +256,32 @@ pub struct AdminStats {
     pub generated_at: String,
     /// Last 14 days, oldest first, zero-filled.
     pub series: Vec<DailyActivity>,
+}
+
+/// One column of the usage chart: a stretch of time and what was spent in it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageBucket {
+    /// `2026-12-20T14:00`, `2026-12-20` or `2026-12`, depending on the bucket.
+    pub label: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+    pub translations: u64,
+}
+
+/// A zero-filled window of usage, oldest first, plus its totals.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSeries {
+    pub bucket: String,
+    pub series: Vec<UsageBucket>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+    pub translations: u64,
 }
 
 /// Mutable accumulator used while deriving [`AdminUser`] rows.
@@ -1509,6 +1535,145 @@ impl Store {
     }
 
     /// Store-derived totals for the admin dashboard.
+    /// Usage grouped by hour, day or month, zero-filled across the window and
+    /// optionally narrowed to one account.
+    ///
+    /// The ring is memory-only and holds the most recent translations, so this
+    /// answers "what has been happening" rather than "what will I be billed".
+    pub async fn usage_series(
+        &self,
+        bucket: &str,
+        limit: usize,
+        email: Option<&str>,
+        anchor: Option<chrono::NaiveDate>,
+    ) -> UsageSeries {
+        let inner = self.inner.read().await;
+        let now = Utc::now();
+        let bucket = match bucket {
+            "hour" | "month" => bucket,
+            _ => "day",
+        };
+        let email = email.map(|value| value.trim().to_lowercase()).filter(|value| !value.is_empty());
+
+        // With an anchor the window is a calendar unit — a day of hours, a month
+        // of days, a year of months — so an operator can look at the day a bill
+        // arrived instead of only at the last N of anything.
+        let (labels, format): (Vec<String>, &str) = match (bucket, anchor) {
+            ("hour", Some(day)) => (
+                (0..24)
+                    .map(|hour| format!("{}T{:02}:00", day.format("%Y-%m-%d"), hour))
+                    .collect(),
+                "%Y-%m-%dT%H:00",
+            ),
+            ("hour", None) => (
+                (0..limit)
+                    .rev()
+                    .map(|offset| {
+                        (now - chrono::Duration::hours(offset as i64))
+                            .format("%Y-%m-%dT%H:00")
+                            .to_string()
+                    })
+                    .collect(),
+                "%Y-%m-%dT%H:00",
+            ),
+            ("month", Some(day)) => (
+                (0..12)
+                    .map(|month| format!("{}-{:02}", day.format("%Y"), month + 1))
+                    .collect(),
+                "%Y-%m",
+            ),
+            ("month", None) => (
+                (0..limit)
+                    .rev()
+                    .map(|offset| {
+                        let months = (now.year() * 12 + now.month0() as i32) - offset as i32;
+                        format!("{:04}-{:02}", months.div_euclid(12), months.rem_euclid(12) + 1)
+                    })
+                    .collect(),
+                "%Y-%m",
+            ),
+            ("day", Some(day)) => {
+                let first = day.with_day(1).unwrap_or(day);
+                let length = if day.month() == 12 {
+                    chrono::NaiveDate::from_ymd_opt(day.year() + 1, 1, 1)
+                } else {
+                    chrono::NaiveDate::from_ymd_opt(day.year(), day.month() + 1, 1)
+                }
+                .and_then(|next| (next - first).num_days().try_into().ok())
+                .unwrap_or(28i64);
+                (
+                    (0..length)
+                        .map(|offset| {
+                            (first + chrono::Duration::days(offset))
+                                .format("%Y-%m-%d")
+                                .to_string()
+                        })
+                        .collect(),
+                    "%Y-%m-%d",
+                )
+            }
+            _ => (
+                (0..limit)
+                    .rev()
+                    .map(|offset| {
+                        (now - chrono::Duration::days(offset as i64))
+                            .format("%Y-%m-%d")
+                            .to_string()
+                    })
+                    .collect(),
+                "%Y-%m-%d",
+            ),
+        };
+
+        let mut columns: Vec<UsageBucket> = labels
+            .iter()
+            .map(|label| UsageBucket {
+                label: label.clone(),
+                input_tokens: 0,
+                output_tokens: 0,
+                total_tokens: 0,
+                cost_usd: 0.0,
+                translations: 0,
+            })
+            .collect();
+        let index: HashMap<&str, usize> = labels
+            .iter()
+            .enumerate()
+            .map(|(position, label)| (label.as_str(), position))
+            .collect();
+
+        for record in &inner.usage {
+            if let Some(email) = &email {
+                if record.email.trim().to_lowercase() != *email {
+                    continue;
+                }
+            }
+            let Some(when) = parse_timestamp(&record.timestamp) else {
+                continue;
+            };
+            let label = when.format(format).to_string();
+            let Some(&position) = index.get(label.as_str()) else {
+                continue;
+            };
+            let column = &mut columns[position];
+            column.input_tokens += record.input_tokens;
+            column.output_tokens += record.output_tokens;
+            column.total_tokens += record.total_tokens;
+            column.cost_usd += record.cost_usd;
+            column.translations += 1;
+        }
+
+        UsageSeries {
+            bucket: bucket.to_string(),
+            input_tokens: columns.iter().map(|column| column.input_tokens).sum(),
+            output_tokens: columns.iter().map(|column| column.output_tokens).sum(),
+            total_tokens: columns.iter().map(|column| column.total_tokens).sum(),
+            cost_usd: columns.iter().map(|column| column.cost_usd).sum(),
+            translations: columns.iter().map(|column| column.translations).sum(),
+            series: columns,
+        }
+    }
+
     pub async fn admin_stats(&self) -> AdminStats {
         let inner = self.inner.read().await;
         let rows = collect_rows(&inner);
@@ -1881,6 +2046,47 @@ mod tests {
             .await;
         let again = store.admin_users(None, MAX_ADMIN_USERS, |_| false).await;
         assert_eq!(again[0].avatar, "https://lh3.googleusercontent.com/a/ada");
+    }
+
+    #[tokio::test]
+    async fn usage_series_buckets_by_hour_and_account() {
+        let store = Store::connect(&config()).await;
+        let now = Utc::now();
+        let at = |offset_hours: i64| {
+            (now - chrono::Duration::hours(offset_hours))
+                .format("%Y-%m-%dT%H:%M:%S.000Z")
+                .to_string()
+        };
+        for (email, hours, tokens) in [
+            ("ada@example.com", 0i64, 100u64),
+            ("ada@example.com", 1, 50),
+            ("grace@example.com", 2, 30),
+        ] {
+            store
+                .record_usage(UsageRecord {
+                    email: email.to_string(),
+                    device_id: "dev".to_string(),
+                    input_tokens: tokens,
+                    output_tokens: tokens / 2,
+                    total_tokens: tokens + tokens / 2,
+                    cost_usd: 0.0,
+                    timestamp: at(hours),
+                })
+                .await;
+        }
+
+        let all = store.usage_series("hour", 4, None, None).await;
+        assert_eq!(all.series.len(), 4);
+        assert_eq!(all.translations, 3);
+        assert_eq!(all.total_tokens, 270);
+
+        let ada = store.usage_series("hour", 4, Some("ADA@example.com"), None).await;
+        assert_eq!(ada.translations, 2);
+        assert_eq!(ada.input_tokens, 150);
+
+        // Months and days share the same aggregation.
+        assert_eq!(store.usage_series("day", 7, None, None).await.translations, 3);
+        assert_eq!(store.usage_series("month", 12, None, None).await.translations, 3);
     }
 
     #[tokio::test]

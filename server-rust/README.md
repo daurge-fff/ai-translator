@@ -121,6 +121,7 @@ Identical to the Node server, plus the additive admin/inbox endpoints below:
 | GET | `/api/admin/access-control` | admin, `{ bannedUsers, bannedDevices, bannedIPs }` |
 | GET | `/api/admin/users` | admin, accounts/devices derived from stored data |
 | GET | `/api/admin/stats` | admin, totals + 14-day series |
+| GET | `/api/admin/usage` | admin, usage by `bucket=hour\|day\|month`, optionally one `email` and a calendar `date` |
 | POST | `/api/admin/bans` | admin, creates warning too |
 | DELETE | `/api/admin/bans/:type/:value` | admin |
 | GET | `/api/admin/bans/check` | admin |
