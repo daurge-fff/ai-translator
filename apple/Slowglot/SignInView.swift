@@ -57,7 +57,7 @@ struct SignInView: View {
                 LegalDocumentView(document: doc, strings: strings)
             }
         }
-        .alert(strings.error, isPresented: Binding(
+        .alert(strings.signInFailedTitle, isPresented: Binding(
             get: { error != nil },
             set: { if !$0 { error = nil } }
         )) {

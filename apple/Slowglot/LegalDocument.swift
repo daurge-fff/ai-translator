@@ -94,7 +94,7 @@ struct LegalDocumentView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(blocks) { block in
                     switch block {
                     case .title(let text):

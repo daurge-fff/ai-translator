@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Dictate the text you want to translate instead of typing it.";
+"NSSpeechRecognitionUsageDescription" = "Turn your dictation into text for translation.";

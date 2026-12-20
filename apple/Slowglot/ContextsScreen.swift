@@ -200,7 +200,7 @@ private struct ContextRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: isPreset ? "sparkles" : "text.book.closed.fill")
+            Image(systemName: isPreset ? "text.quote" : "text.book.closed.fill")
                 .foregroundStyle(isPreset ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .padding(.top, 2)
 

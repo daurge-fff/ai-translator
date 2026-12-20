@@ -12,7 +12,7 @@ apple/
 │   ├── Package.swift
 │   ├── Sources/SlowglotKit
 │   └── Tests/SlowglotKitTests
-├── SlowglotTests/           app-level tests (preferences, handoff, colour)
+├── SlowglotTests/           app-level tests (state, preferences, dictation math)
 ├── tool/                    icon generator, window screenshot helpers
 └── shots/                   screenshots from the device and the Mac
 ```
@@ -44,8 +44,10 @@ These are enforced by review, not by a linter, and they are the reason the app
 reads as native:
 
 - Tabs and navigation: `TabView` + `NavigationStack` only. No custom bars.
-  `.tabViewStyle(.sidebarAdaptable)` on macOS; the plain style on iPhone, where
-  the floating glass bar is what the platform shows.
+  The iPhone tab bar is the plain system one; the Mac window uses
+  `.sidebarAdaptable`. The 1.0 iOS target is iPhone-only (`TARGETED_DEVICE_FAMILY`
+  is `1`), so iPad runs the compatibility layout rather than half-tested split
+  views.
 - Lists: `List` with `.insetGrouped` (`slowglotListChrome()` picks `.inset` on
   macOS, where inset-grouped does not exist). Never `ScrollView` + `LazyVStack`
   for anything with rows, separators or swipe actions.
@@ -101,9 +103,9 @@ xcrun devicectl device process launch --device <UDID> top.clearn.slowglot \
 ## Tests
 
 ```bash
-cd apple/SlowglotKit && swift test          # 21 tests: wire format, store, keychain, languages
+cd apple/SlowglotKit && swift test          # 23 tests: wire format, store, keychain, languages, notifications
 cd apple && xcodebuild -project Slowglot.xcodeproj -scheme Slowglot \
-  -destination 'platform=macOS' test        # 8 app tests: preferences, handoff, colour
+  -destination 'platform=macOS' test        # 25 tests: app state, preferences, dictation math
 ```
 
 The API tests run against a stubbed `URLProtocol`, so they pin the JSON the Rust
@@ -117,3 +119,69 @@ client identifiers are the two constants in `AuthSession.Google`.
 
 The backend validates `aud` against the **web** client id, so the iOS client id
 is used for the redirect and the web id is passed as `serverClientID`.
+
+### When the token cannot be renewed
+
+`APIClient` renews once on a 401 and replays the request. If the Google session
+is gone (`hasPreviousSignIn()` is false or the SDK has no user), `AuthSession`
+sets `needsSignIn`; the profile stays visible but `RootView` shows a session
+banner whose action runs the Google sheet in place. A network blip does not
+raise the banner: `restoreFromSDK` still returns the stored profile and lets the
+next request decide. The app refreshes the ban and the inbox when it becomes
+active, so a warning that arrived in the background is not missed.
+
+## Notifications
+
+`AppModel.notifications` is the account's inbox, newest first, and
+`unreadNotifications` drives the badge on the Profile tab and the row in
+Profile → Account. `NotificationsScreen` pushes from that row:
+
+- a `List` of messages, unread in a heavier title with a tint dot;
+- opening a message marks it read optimistically, then calls the server;
+- "Mark all read" in the toolbar, pull to refresh, `ContentUnavailableView`
+  when empty, an inline banner with Retry when a refresh fails but rows exist;
+- the full body opens in a detail view with selectable text.
+
+`AdminNotificationsView`, linked from Admin, is the sent log: every message,
+its target (everyone / account / device) and sender. Deleting calls the admin
+route and removes it from the local log; it deliberately does not touch the
+signed-in admin's own inbox.
+
+## Dictation
+
+`DictationController` owns the session: microphone and speech permissions, the
+audio session (`.record` / `.measurement`), the input tap, level metering and
+the recognizer. It publishes a typed `DictationPhase` and `DictationFailure`,
+so the screen never reasons about `SFSpeechRecognizer` status codes.
+
+- Levels are RMS → dBFS → a −55…−5 dB map, with fast attack and slow release.
+  The waveform is drawn from those values, not from a repeating animation.
+- Apple closes a recognition request after about a minute; the controller
+  rotates the request at 50 seconds and on a final result, keeping the
+  committed transcript.
+- `DictationBar` replaces the composer's action row while there is something to
+  say. The bar morphs out of the microphone corner with a spring, shows the red
+  dot, `mm:ss`, a lock state, 32 capsules in the accent, and cancel / confirm.
+  Reduce Motion drops the scale and the dot's halo.
+- The mic in the composer is press-and-hold, like Telegram: touch down starts,
+  sliding up past 44 pt locks the recording so the finger can leave, a release
+  without a lock inserts the text, and a quick tap locks immediately for
+  hands-free use. The composer keeps the mic mounted (faded) under the bar, so
+  the running drag receives its release instead of being cancelled when the bar
+  takes over the row. VoiceOver gets a double-tap action that starts locked.
+- The screen appends partial transcripts to the text that was already there and
+  translates once when recording stops, so speech does not fire a request per
+  word. Any failure leaves the original text untouched.
+
+The microphone and speech usage strings are localized in `en.lproj` and
+`ru.lproj` `InfoPlist.strings`; the permission prompts appear on the first tap.
+Dictation is iOS-only (`isAvailable` is false on the Mac).
+
+## Privacy
+
+`Slowglot/PrivacyInfo.xcprivacy` declares no tracking, the UserDefaults
+required-reason API (CA92.1), and the collected types the backend actually
+receives (email, user content, device id). `docs/APP-STORE.md` is the release
+runbook: pre-flight checks, App Store Connect fields, screenshot sizes, review
+notes and the two open policy decisions (Sign in with Apple and account
+deletion).
