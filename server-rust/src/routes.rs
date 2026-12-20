@@ -12,9 +12,7 @@ use serde_json::{json, Value};
 use crate::auth::{require_admin, User};
 use crate::error::{ApiError, ApiResult};
 use crate::provider::{predict_next_words, translate, TranslateRequest};
-use crate::store::{
-    now_iso, Ban, HistoryEntry, Warning, MAX_ADMIN_USERS,
-};
+use crate::store::{now_iso, Ban, HistoryEntry, UsageRecord, Warning, MAX_ADMIN_USERS};
 use crate::validate::{
     check_text, MAX_HISTORY_TEXT_CHARS, MAX_LANGUAGE_TAG_CHARS, MAX_SOURCE_TEXT_CHARS,
     MAX_USER_CONTEXT_CHARS,
@@ -116,14 +114,47 @@ pub async fn translate_route(
 
     let translation = translate(&state.http, &state.config, &request).await?;
 
-    Ok(Json(json!({
-        "translation": translation,
+    // Usage is recorded for every successful call, including the zero-usage
+    // case: the row is the audit trail, the numbers inside it are what the
+    // provider reported (or nothing).
+    let usage = translation.usage.unwrap_or_default();
+    state
+        .store
+        .record_usage(UsageRecord {
+            email: user.email.clone(),
+            device_id: user.device_id.clone(),
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            total_tokens: usage.total_tokens,
+            cost_usd: translation.cost_usd.unwrap_or(0.0),
+            timestamp: now_iso(),
+        })
+        .await;
+
+    // The old fields stay byte-identical; `usage`/`costUsd` are additive and
+    // omitted when the provider reported nothing, so an old client keeps
+    // decoding the same response.
+    let mut body = json!({
+        "translation": translation.text,
         "sourceText": text,
         "sourceLang": source_lang,
         "targetLang": target_lang,
         "contextUsed": context,
         "timestamp": now_iso(),
-    })))
+    });
+    if let Some(usage) = translation.usage {
+        body["usage"] = json!({
+            "inputTokens": usage.input_tokens,
+            "outputTokens": usage.output_tokens,
+            "totalTokens": usage.total_tokens,
+        });
+        // Cost is an estimate, so it only appears when a price is configured.
+        if let Some(cost_usd) = translation.cost_usd {
+            body["costUsd"] = json!(cost_usd);
+        }
+    }
+
+    Ok(Json(body))
 }
 
 #[derive(Debug, Deserialize)]

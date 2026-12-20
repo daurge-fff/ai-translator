@@ -27,6 +27,8 @@ fn test_config() -> Config {
         media_model: "zai-org/glm-5.3-flash".to_string(),
         reasoning_effort: "none",
         mongo_uri: None,
+        input_usd_per_mtok: 0.0,
+        output_usd_per_mtok: 0.0,
     }
 }
 
@@ -1365,4 +1367,217 @@ async fn rate_limit_covers_admin_and_translate_endpoints() {
         StatusCode::TOO_MANY_REQUESTS,
         "the same limiter must cover translate"
     );
+}
+
+// ── Token usage and cost ────────────────────────────────────────────────────
+
+/// Boots the API against a local stub provider that answers every call with the
+/// given `usage` block (`null` means the provider sent none). No traffic leaves
+/// the machine and no real key is used.
+async fn app_with_stub_usage(
+    mut config: Config,
+    usage: Value,
+) -> (axum::Router, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let upstream = tokio::spawn(async move {
+        let app = axum::Router::new().route(
+            "/chat/completions",
+            axum::routing::post(move || {
+                let usage = usage.clone();
+                async move {
+                    let mut body = json!({
+                        "choices": [{ "message": { "content": "{\"translation\":\"hello\"}" } }]
+                    });
+                    if !usage.is_null() {
+                        body["usage"] = usage.clone();
+                    }
+                    axum::Json(body)
+                }
+            }),
+        );
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    config.api_key = Some("test-key".to_string());
+    config.api_url = format!("http://127.0.0.1:{port}/chat/completions");
+    (app_with(config).await, upstream)
+}
+
+fn priced_config() -> Config {
+    let mut config = test_config();
+    // List-price style rates: $2.50 per Mtok in, $10.00 per Mtok out. 120 input
+    // and 30 output tokens therefore cost 0.0003 + 0.0003 = $0.0006.
+    config.input_usd_per_mtok = 2.5;
+    config.output_usd_per_mtok = 10.0;
+    config
+}
+
+#[tokio::test]
+async fn translate_reports_usage_and_cost_and_keeps_old_fields() {
+    let (router, upstream) = app_with_stub_usage(
+        priced_config(),
+        json!({ "prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150 }),
+    )
+    .await;
+
+    let (status, body) = send(
+        router.clone(),
+        "POST",
+        "/api/translate",
+        json!({
+            "sourceText": "привет",
+            "sourceLang": "Russian",
+            "targetLang": "English",
+            "userContext": "casual"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // New, optional fields.
+    assert_eq!(body["usage"]["inputTokens"], 120);
+    assert_eq!(body["usage"]["outputTokens"], 30);
+    assert_eq!(body["usage"]["totalTokens"], 150);
+    let cost = body["costUsd"].as_f64().expect("costUsd");
+    assert!((cost - 0.0006).abs() < 1e-12, "cost was {cost}");
+
+    // Everything the old client already decoded is untouched.
+    assert_eq!(body["translation"], "hello");
+    assert_eq!(body["sourceText"], "привет");
+    assert_eq!(body["sourceLang"], "Russian");
+    assert_eq!(body["targetLang"], "English");
+    assert_eq!(body["contextUsed"], "casual");
+    assert!(body["timestamp"].as_str().unwrap().contains('T'));
+
+    // A second successful call aggregates into the same account.
+    let (status, _) = send(
+        router.clone(),
+        "POST",
+        "/api/translate",
+        json!({ "sourceText": "ещё", "targetLang": "English" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    upstream.abort();
+
+    let (status, stats) = get(router.clone(), "/api/admin/stats").await;
+    assert_eq!(status, StatusCode::OK, "{stats}");
+    assert_eq!(stats["inputTokens"], 240);
+    assert_eq!(stats["outputTokens"], 60);
+    assert_eq!(stats["totalTokens"], 300);
+    let total_cost = stats["costUsd"].as_f64().unwrap();
+    assert!((total_cost - 0.0012).abs() < 1e-12, "cost was {total_cost}");
+    // The old counters still come from history, not from usage.
+    assert_eq!(stats["translations"], 0);
+
+    // Series: 14 zero-filled days, today carries the sum of both calls.
+    let series = stats["series"].as_array().unwrap();
+    assert_eq!(series.len(), 14);
+    let last = series.last().unwrap();
+    assert_eq!(last["inputTokens"], 240);
+    assert_eq!(last["outputTokens"], 60);
+    assert!((last["costUsd"].as_f64().unwrap() - 0.0012).abs() < 1e-12);
+    assert!(series[0]["inputTokens"] == 0 && series[0]["outputTokens"] == 0);
+    let series_input: u64 = series
+        .iter()
+        .map(|day| day["inputTokens"].as_u64().unwrap())
+        .sum();
+    assert_eq!(series_input, stats["inputTokens"].as_u64().unwrap());
+
+    // Per-user aggregation, keyed by the verified email (bypass user).
+    let (status, users) = get(router, "/api/admin/users").await;
+    assert_eq!(status, StatusCode::OK, "{users}");
+    let row = users["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["email"] == "germangpt3@gmail.com")
+        .expect("scanning account");
+    assert_eq!(row["inputTokens"], 240);
+    assert_eq!(row["outputTokens"], 60);
+    assert!((row["costUsd"].as_f64().unwrap() - 0.0012).abs() < 1e-12);
+    assert_eq!(row["translations"], 0, "usage does not invent history rows");
+}
+
+#[tokio::test]
+async fn missing_usage_is_recorded_as_zero_and_not_returned() {
+    // Same path, but the provider sends no usage block and no price is set.
+    let (router, upstream) = app_with_stub_usage(test_config(), Value::Null).await;
+
+    let (status, body) = send(
+        router.clone(),
+        "POST",
+        "/api/translate",
+        json!({ "sourceText": "привет", "targetLang": "English" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.get("usage").is_none(),
+        "no usage block must not become an invented one: {body}"
+    );
+    assert!(body.get("costUsd").is_none());
+    assert_eq!(body["translation"], "hello");
+    upstream.abort();
+
+    let (_, stats) = get(router.clone(), "/api/admin/stats").await;
+    assert_eq!(stats["inputTokens"], 0);
+    assert_eq!(stats["outputTokens"], 0);
+    assert_eq!(stats["totalTokens"], 0);
+    assert_eq!(stats["costUsd"], 0.0);
+    assert!(stats["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|day| day["inputTokens"] == 0 && day["costUsd"] == 0.0));
+
+    // The successful call is still auditable as a zero-usage record.
+    let (_, users) = get(router, "/api/admin/users").await;
+    let row = users["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["email"] == "germangpt3@gmail.com")
+        .expect("scanning account");
+    assert_eq!(row["inputTokens"], 0);
+    assert_eq!(row["outputTokens"], 0);
+    assert_eq!(row["costUsd"], 0.0);
+}
+
+#[tokio::test]
+async fn usage_totals_stay_behind_the_admin_guard() {
+    use axum::extract::{Query, State};
+    use axum::Extension;
+    use contextual_translator_api::routes::{admin_stats, admin_users, AdminUsersQuery};
+    use contextual_translator_api::store::UsageRecord;
+
+    let state = build_from_config(test_config()).await;
+    state
+        .store
+        .record_usage(UsageRecord {
+            email: "user@example.com".to_string(),
+            device_id: "device-1".to_string(),
+            input_tokens: 10,
+            output_tokens: 5,
+            total_tokens: 15,
+            cost_usd: 0.0,
+            timestamp: contextual_translator_api::store::now_iso(),
+        })
+        .await;
+
+    let error = admin_stats(State(state.clone()), Extension(normal_user()))
+        .await
+        .unwrap_err();
+    assert_eq!(error.status, StatusCode::FORBIDDEN);
+
+    let error = admin_users(
+        State(state),
+        Extension(normal_user()),
+        Query(AdminUsersQuery::default()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.status, StatusCode::FORBIDDEN);
 }

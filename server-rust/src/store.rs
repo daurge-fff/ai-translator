@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -21,6 +21,10 @@ pub const MAX_ADMIN_USERS: usize = 500;
 /// The admin chart shows a fortnight; both series are zero-filled so the client
 /// can draw a line without inventing missing days.
 pub const ADMIN_SERIES_DAYS: i64 = 14;
+/// Token accounting is in-memory only and bounded: a month of heavy use is
+/// roughly this many calls, and the dashboard never reads more than 14 days.
+/// Older rows are dropped oldest-first rather than growing the process.
+pub const MAX_USAGE_RECORDS: usize = 50_000;
 
 /// A ban entry. `type` is one of `user`, `device`, `ip`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,6 +133,45 @@ pub struct Incident {
     pub dismissed: bool,
 }
 
+/// What one successful translation used, as reported by the provider.
+///
+/// Tokens are factual: they come from the provider's `usage` block. `cost_usd`
+/// is an estimate priced from operator-configured rates, and is `0.0` when no
+/// rate is configured (or the provider sent no usage).
+///
+/// Kept in the in-memory ring only. Usage resets on restart and is not written
+/// to MongoDB: the numbers describe recent traffic on this process, and a
+/// growing collection would duplicate what the provider dashboard already has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageRecord {
+    pub email: String,
+    pub device_id: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+    pub timestamp: String,
+}
+
+/// Sums one account's (or the whole store's) usage.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct UsageTotals {
+    input_tokens: u64,
+    output_tokens: u64,
+    total_tokens: u64,
+    cost_usd: f64,
+}
+
+impl UsageTotals {
+    fn add(&mut self, record: &UsageRecord) {
+        self.input_tokens += record.input_tokens;
+        self.output_tokens += record.output_tokens;
+        self.total_tokens += record.total_tokens;
+        self.cost_usd += record.cost_usd;
+    }
+}
+
 /// One row of the admin account list.
 ///
 /// The server has no user table: an account exists because the store has seen
@@ -153,6 +196,14 @@ pub struct AdminUser {
     pub translations: u64,
     #[serde(default)]
     pub incidents: u64,
+    /// Provider-reported tokens for this account, zero when unknown.
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    /// Estimated USD; 0.0 when no price is configured or no usage was reported.
+    #[serde(default)]
+    pub cost_usd: f64,
     #[serde(default)]
     pub is_banned: bool,
     #[serde(default)]
@@ -169,6 +220,12 @@ pub struct DailyActivity {
     pub translations: u64,
     #[serde(default)]
     pub incidents: u64,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cost_usd: f64,
 }
 
 /// Totals for the admin dashboard.
@@ -181,6 +238,16 @@ pub struct AdminStats {
     pub incidents: u64,
     pub active_bans: u64,
     pub notifications: u64,
+    /// Provider-reported tokens across the retained usage ring.
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub total_tokens: u64,
+    /// Estimated USD; 0.0 when no rate is configured or no usage was reported.
+    #[serde(default)]
+    pub cost_usd: f64,
     pub generated_at: String,
     /// Last 14 days, oldest first, zero-filled.
     pub series: Vec<DailyActivity>,
@@ -204,6 +271,8 @@ struct Inner {
     warnings: HashMap<String, Warning>,
     notifications: Vec<Notification>,
     incidents: Vec<Incident>,
+    /// Successful translations, newest last. Bounded ring, in-memory only.
+    usage: VecDeque<UsageRecord>,
 }
 
 /// Durable store: reads are served from memory, every mutation is also
@@ -322,13 +391,30 @@ fn row_for<'a>(
     })
 }
 
+/// Usage totals keyed by the same lowercase email key rows use. Records with no
+/// email (none today, but the ring accepts them) cannot be attributed to an
+/// account and are only counted in the dashboard totals.
+fn usage_by_email(inner: &Inner) -> HashMap<String, UsageTotals> {
+    let mut totals: HashMap<String, UsageTotals> = HashMap::new();
+    for record in &inner.usage {
+        if record.email.trim().is_empty() {
+            continue;
+        }
+        totals
+            .entry(email_key(&record.email))
+            .or_default()
+            .add(record);
+    }
+    totals
+}
+
 /// Derives account rows from everything the store already holds.
 ///
-/// Read-only: it walks history, incidents, notifications and bans under one
-/// read lock and never writes anything back. Ban-only identities are included so
-/// an operator can see and lift a ban that was added before any activity was
-/// recorded; IP bans are counted in `admin_stats` but have no row because the
-/// row shape has no IP column.
+/// Read-only: it walks history, usage, incidents, notifications and bans under
+/// one read lock and never writes anything back. Ban-only identities are
+/// included so an operator can see and lift a ban that was added before any
+/// activity was recorded; IP bans are counted in `admin_stats` but have no row
+/// because the row shape has no IP column.
 fn collect_rows(inner: &Inner) -> HashMap<String, UserRow> {
     let mut rows: HashMap<String, UserRow> = HashMap::new();
 
@@ -344,6 +430,25 @@ fn collect_rows(inner: &Inner) -> HashMap<String, UserRow> {
         for entry in entries {
             touch(row, &entry.created_at);
         }
+    }
+
+    // Usage carries the verified email even when the client has not synced
+    // history yet, so an account that translated gets a row immediately. Rows
+    // are still keyed by email, never by device: usage is billed to an account.
+    for record in &inner.usage {
+        if record.email.trim().is_empty() {
+            continue;
+        }
+        let row = row_for(
+            &mut rows,
+            email_key(&record.email),
+            &record.email,
+            &record.device_id,
+        );
+        if row.device_id.is_empty() && !record.device_id.trim().is_empty() {
+            row.device_id = record.device_id.trim().to_string();
+        }
+        touch(row, &record.timestamp);
     }
 
     // Incidents carry the strongest identity: verified email plus device model.
@@ -484,6 +589,26 @@ impl Store {
         self.mongo.is_some()
     }
 
+    // ── Usage accounting ────────────────────────────────────────────────────
+
+    /// Appends one successful translation to the bounded usage ring.
+    ///
+    /// Deliberately memory-only and under the same store lock as everything
+    /// else: no new MongoDB collection, no write amplification on the hot path.
+    /// The oldest record is dropped past [`MAX_USAGE_RECORDS`].
+    pub async fn record_usage(&self, record: UsageRecord) {
+        let mut inner = self.inner.write().await;
+        inner.usage.push_back(record);
+        while inner.usage.len() > MAX_USAGE_RECORDS {
+            inner.usage.pop_front();
+        }
+    }
+
+    /// Number of retained usage records. Exposed for health/debugging and tests.
+    pub async fn usage_count(&self) -> usize {
+        self.inner.read().await.usage.len()
+    }
+
     pub async fn status(&self) -> serde_json::Value {
         let inner = self.inner.read().await;
         serde_json::json!({
@@ -493,6 +618,7 @@ impl Store {
             "warnings": inner.warnings.len(),
             "notifications": inner.notifications.len(),
             "incidents": inner.incidents.len(),
+            "usageRecords": inner.usage.len(),
         })
     }
 
@@ -1096,6 +1222,7 @@ impl Store {
     {
         let inner = self.inner.read().await;
         let rows = collect_rows(&inner);
+        let usage_by_user = usage_by_email(&inner);
 
         // Active bans, evaluated the same way the translator evaluates them.
         let mut banned_emails: HashSet<String> = HashSet::new();
@@ -1138,6 +1265,16 @@ impl Store {
                 } else {
                     row.device_id.clone()
                 };
+                // Device-only identities never produced usage: usage rows are
+                // keyed by email, so they show zeros rather than a guess.
+                let usage = if row.email.is_empty() {
+                    UsageTotals::default()
+                } else {
+                    usage_by_user
+                        .get(&email_key(&row.email))
+                        .copied()
+                        .unwrap_or_default()
+                };
                 AdminUser {
                     is_admin: !row.email.is_empty() && is_admin(&row.email),
                     email: row.email,
@@ -1146,6 +1283,9 @@ impl Store {
                     last_seen: row.last_seen,
                     translations: row.translations,
                     incidents: row.incidents,
+                    input_tokens: usage.input_tokens,
+                    output_tokens: usage.output_tokens,
+                    cost_usd: usage.cost_usd,
                     is_banned,
                 }
             })
@@ -1195,6 +1335,9 @@ impl Store {
                     .to_string(),
                 translations: 0,
                 incidents: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                cost_usd: 0.0,
             })
             .collect();
         let index: HashMap<String, usize> = series
@@ -1221,6 +1364,18 @@ impl Store {
             }
         }
 
+        // Usage totals come from the retained ring, not from history: a
+        // translation is billed once even if the client never saves it.
+        let mut usage = UsageTotals::default();
+        for record in &inner.usage {
+            usage.add(record);
+            if let Some(position) = bucket(&record.timestamp) {
+                series[position].input_tokens += record.input_tokens;
+                series[position].output_tokens += record.output_tokens;
+                series[position].cost_usd += record.cost_usd;
+            }
+        }
+
         AdminStats {
             users: rows
                 .values()
@@ -1230,6 +1385,10 @@ impl Store {
             incidents,
             active_bans,
             notifications: inner.notifications.len() as u64,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            total_tokens: usage.total_tokens,
+            cost_usd: usage.cost_usd,
             generated_at: now_iso(),
             series,
         }
@@ -1376,6 +1535,8 @@ mod tests {
             media_model: "test".to_string(),
             reasoning_effort: "none",
             mongo_uri: None,
+            input_usd_per_mtok: 0.0,
+            output_usd_per_mtok: 0.0,
         }
     }
 
@@ -1507,8 +1668,16 @@ mod tests {
         assert_eq!(stats.incidents, 0);
         assert_eq!(stats.active_bans, 0);
         assert_eq!(stats.notifications, 0);
+        assert_eq!(stats.input_tokens, 0);
+        assert_eq!(stats.output_tokens, 0);
+        assert_eq!(stats.total_tokens, 0);
+        assert_eq!(stats.cost_usd, 0.0);
         assert_eq!(stats.series.len(), ADMIN_SERIES_DAYS as usize);
-        assert!(stats.series.iter().all(|day| day.translations == 0 && day.incidents == 0));
+        assert!(stats.series.iter().all(|day| day.translations == 0
+            && day.incidents == 0
+            && day.input_tokens == 0
+            && day.output_tokens == 0
+            && day.cost_usd == 0.0));
 
         let today = now_iso();
         store
@@ -1614,5 +1783,87 @@ mod tests {
             1
         );
         assert!(store.all_notifications().await.is_empty());
+    }
+
+    fn usage(email: &str, input: u64, output: u64, cost: f64, at: &str) -> UsageRecord {
+        UsageRecord {
+            email: email.to_string(),
+            device_id: "dev-1".to_string(),
+            input_tokens: input,
+            output_tokens: output,
+            total_tokens: input + output,
+            cost_usd: cost,
+            timestamp: at.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn usage_totals_series_and_per_user_aggregation() {
+        let store = Store::connect(&config()).await;
+        let today = now_iso();
+        let yesterday = (Utc::now() - chrono::Duration::days(1))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+
+        store
+            .record_usage(usage("a@example.com", 100, 20, 0.001, &today))
+            .await;
+        store
+            .record_usage(usage("a@example.com", 50, 5, 0.0005, &today))
+            .await;
+        store
+            .record_usage(usage("b@example.com", 10, 2, 0.0001, &yesterday))
+            .await;
+
+        let stats = store.admin_stats().await;
+        assert_eq!(stats.input_tokens, 160);
+        assert_eq!(stats.output_tokens, 27);
+        assert_eq!(stats.total_tokens, 187);
+        assert!((stats.cost_usd - 0.0016).abs() < 1e-12);
+        // Usage names real accounts even before history has been synced.
+        assert_eq!(stats.users, 2);
+
+        // Series: today holds a's two calls, yesterday holds b's one.
+        let last = stats.series.last().unwrap();
+        assert_eq!(last.input_tokens, 150);
+        assert_eq!(last.output_tokens, 25);
+        assert!((last.cost_usd - 0.0015).abs() < 1e-12);
+        let penultimate = &stats.series[stats.series.len() - 2];
+        assert_eq!(penultimate.input_tokens, 10);
+        assert_eq!(penultimate.output_tokens, 2);
+        assert_eq!(stats.series[0].input_tokens, 0, "old days stay zero-filled");
+
+        let users = store.admin_users(None, MAX_ADMIN_USERS, |_| false).await;
+        let a = users
+            .iter()
+            .find(|row| row.email == "a@example.com")
+            .expect("account a");
+        assert_eq!(a.input_tokens, 150);
+        assert_eq!(a.output_tokens, 25);
+        assert!((a.cost_usd - 0.0015).abs() < 1e-12);
+        assert_eq!(a.device_id, "dev-1");
+        let b = users
+            .iter()
+            .find(|row| row.email == "b@example.com")
+            .expect("account b");
+        assert_eq!(b.input_tokens, 10);
+        assert_eq!(b.output_tokens, 2);
+    }
+
+    #[tokio::test]
+    async fn usage_ring_keeps_the_newest_records_only() {
+        let store = Store::connect(&config()).await;
+        let at = now_iso();
+        for _ in 0..MAX_USAGE_RECORDS + 5 {
+            store
+                .record_usage(usage("a@example.com", 1, 0, 0.0, &at))
+                .await;
+        }
+
+        assert_eq!(store.usage_count().await, MAX_USAGE_RECORDS);
+        // The oldest five fell off the front, so exactly the cap remains.
+        assert_eq!(
+            store.admin_stats().await.input_tokens,
+            MAX_USAGE_RECORDS as u64
+        );
     }
 }

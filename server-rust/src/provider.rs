@@ -71,6 +71,55 @@ struct ChatPayload {
 #[derive(Debug, Deserialize)]
 struct ChatResponse {
     choices: Option<Vec<Choice>>,
+    /// Absent on gateways that do not report billing; the server then records
+    /// zeros instead of inventing a number.
+    usage: Option<UsagePayload>,
+}
+
+/// OpenAI-compatible usage block.
+///
+/// Most gateways send `prompt_tokens`/`completion_tokens`; some send
+/// `input_tokens`/`output_tokens`. Both spellings are accepted because this is
+/// the only billing evidence the server gets.
+#[derive(Debug, Default, Deserialize)]
+struct UsagePayload {
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+    total_tokens: Option<u64>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+}
+
+impl UsagePayload {
+    fn into_usage(self) -> TokenUsage {
+        let input_tokens = self.prompt_tokens.or(self.input_tokens).unwrap_or(0);
+        let output_tokens = self.completion_tokens.or(self.output_tokens).unwrap_or(0);
+        TokenUsage {
+            input_tokens,
+            output_tokens,
+            // A missing total is the sum of what we do know, which is what the
+            // provider's total would be anyway.
+            total_tokens: self.total_tokens.unwrap_or(input_tokens + output_tokens),
+        }
+    }
+}
+
+/// Token counts reported by the provider for one call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+}
+
+/// One successful translation plus what it cost.
+pub struct Translation {
+    pub text: String,
+    /// `None` when the provider sent no `usage` block.
+    pub usage: Option<TokenUsage>,
+    /// Estimated USD; `None` unless the operator configured a price.
+    pub cost_usd: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,7 +157,8 @@ CRITICAL SAFETY & FUNCTIONAL RULES:
 "#
 }
 
-/// Calls the model and returns the raw JSON string it produced.
+/// Calls the model and returns the answer together with the usage the provider
+/// reported.
 ///
 /// Retries once on network errors and 5xx. A 4xx from the provider is surfaced
 /// immediately with the upstream message.
@@ -116,7 +166,7 @@ pub async fn translate(
     http: &reqwest::Client,
     config: &Config,
     request: &TranslateRequest,
-) -> Result<String, ApiError> {
+) -> Result<Translation, ApiError> {
     let api_key = config
         .api_key
         .as_deref()
@@ -149,7 +199,8 @@ pub async fn translate(
         ],
     };
 
-    let content = call_provider(http, config, api_key, &payload, TRANSLATE_TIMEOUT_SECS).await?;
+    let (content, usage) =
+        call_provider(http, config, api_key, &payload, TRANSLATE_TIMEOUT_SECS).await?;
 
     let parsed: Value = serde_json::from_str(&content)
         .map_err(|_| ApiError::internal("model returned malformed JSON"))?;
@@ -161,7 +212,13 @@ pub async fn translate(
         .map(|v| v.to_string())
         .unwrap_or(content);
 
-    Ok(sanitize_dashes(&raw, request.source_text().as_str()))
+    let cost_usd = usage.and_then(|usage| config.cost_usd(usage.input_tokens, usage.output_tokens));
+
+    Ok(Translation {
+        text: sanitize_dashes(&raw, request.source_text().as_str()),
+        usage,
+        cost_usd,
+    })
 }
 
 /// Exposed for the contract test only; the name says so.
@@ -226,7 +283,9 @@ pub async fn predict_next_words(
     };
 
     match call_provider(http, config, api_key, &payload, PREDICT_TIMEOUT_SECS).await {
-        Ok(content) => serde_json::from_str::<Value>(&content)
+        // Ghost text is not billed to the account in the admin dashboard: the
+        // translation path is what the numbers on that screen describe.
+        Ok((content, _usage)) => serde_json::from_str::<Value>(&content)
             .ok()
             .and_then(|v| v.get("completion")?.as_str().map(|s| s.to_string()))
             .unwrap_or_default(),
@@ -237,13 +296,16 @@ pub async fn predict_next_words(
     }
 }
 
+/// Returns the message content and, when the provider sent one, its usage
+/// record. Usage belongs to the successful attempt only: a retried empty answer
+/// is not a translation the user received.
 async fn call_provider(
     http: &reqwest::Client,
     config: &Config,
     api_key: &str,
     payload: &ChatPayload,
     timeout_secs: u64,
-) -> Result<String, ApiError> {
+) -> Result<(String, Option<TokenUsage>), ApiError> {
     let mut last_error = String::from("translation failed");
 
     for attempt in 1..=MAX_ATTEMPTS {
@@ -284,6 +346,8 @@ async fn call_provider(
         let parsed: ChatResponse = serde_json::from_str(&body)
             .map_err(|e| ApiError::internal(format!("invalid provider response: {e}")))?;
 
+        let usage = parsed.usage.map(UsagePayload::into_usage);
+
         let choice = parsed
             .choices
             .and_then(|choices| choices.into_iter().next())
@@ -295,7 +359,7 @@ async fn call_provider(
             .filter(|c| !c.trim().is_empty());
 
         if let Some(content) = content {
-            return Ok(content);
+            return Ok((content, usage));
         }
 
         // Reasoning models can burn the whole budget on hidden tokens and
@@ -329,4 +393,52 @@ fn extract_error_message(body: &str) -> Option<String> {
         })
         .or_else(|| value.get("message").and_then(|m| m.as_str()))
         .map(|m| m.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(body: Value) -> ChatResponse {
+        serde_json::from_value(body).expect("chat response")
+    }
+
+    #[test]
+    fn usage_reads_the_prompt_completion_spelling() {
+        let parsed = parse(json!({
+            "choices": [{ "message": { "content": "{}" } }],
+            "usage": { "prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150 }
+        }));
+        assert_eq!(
+            parsed.usage.unwrap().into_usage(),
+            TokenUsage {
+                input_tokens: 120,
+                output_tokens: 30,
+                total_tokens: 150
+            }
+        );
+    }
+
+    #[test]
+    fn usage_accepts_input_output_aliases() {
+        let parsed = parse(json!({
+            "choices": [],
+            "usage": { "input_tokens": 7, "output_tokens": 3 }
+        }));
+        assert_eq!(
+            parsed.usage.unwrap().into_usage(),
+            TokenUsage {
+                input_tokens: 7,
+                output_tokens: 3,
+                // No total: the sum of the parts is the honest fallback.
+                total_tokens: 10
+            }
+        );
+    }
+
+    #[test]
+    fn missing_usage_stays_missing() {
+        let parsed = parse(json!({ "choices": [] }));
+        assert!(parsed.usage.is_none());
+    }
 }

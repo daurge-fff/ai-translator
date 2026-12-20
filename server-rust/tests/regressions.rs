@@ -21,6 +21,8 @@ fn config_with_origins(origins: &[&str]) -> Config {
         media_model: "zai-org/glm-5.3-flash".to_string(),
         reasoning_effort: "none",
         mongo_uri: None,
+        input_usd_per_mtok: 0.0,
+        output_usd_per_mtok: 0.0,
     }
 }
 

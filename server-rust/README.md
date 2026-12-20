@@ -8,7 +8,7 @@ same auth rules, so the Flutter client needs **no changes**.
 - One static binary instead of `node_modules` (23 MB) + a Node runtime.
 - The translator is I/O-bound, so the win is operational: small image, no
   dependency drift, `scp` + systemd instead of `npm install` on the server.
-- Verified parity: 21 contract tests and a smoke script cover every endpoint
+- Verified parity: 43 contract tests and a smoke script cover every endpoint
   the client calls.
 
 Measured on the development machine (release, `opt-level=z`, LTO, strip):
@@ -16,7 +16,7 @@ Measured on the development machine (release, `opt-level=z`, LTO, strip):
 | | Node | Rust |
 |---|---|---|
 | Runtime payload | 23 MB `node_modules` | single binary, ~4.5 MB |
-| `cargo test` | — | 70 tests, < 1 s |
+| `cargo test` | — | 80 tests, < 1 s |
 
 ## Run locally
 
@@ -38,11 +38,33 @@ Configuration:
 | `DEPLOY_MODEL` | `deepseek-ai/deepseek-v4.1-flash-1017` | translation model |
 | `DEPLOY_MEDIA_MODEL` | `zai-org/glm-5.3-flash` | reserved for image/video |
 | `DEPLOY_REASONING_EFFORT` | `none` | `none` for translation, `high` for agents |
+| `DEPLOY_INPUT_USD_PER_MTOK` | `0.0` | USD per million input tokens (optional) |
+| `DEPLOY_OUTPUT_USD_PER_MTOK` | `0.0` | USD per million output tokens (optional) |
 
 Requests send `max_completion_tokens` (not the legacy `max_tokens`, which
 reasoning models reject) and `reasoning_effort`. The translation budget is 4096
 tokens because a reasoning model may spend part of it on hidden tokens before
 writing the answer.
+
+### Token usage and cost
+
+The provider's `usage` block is kept, not thrown away. `prompt_tokens` and
+`completion_tokens` are accepted, as are the `input_tokens`/`output_tokens`
+aliases some gateways send; a missing `total_tokens` is the sum of the two.
+
+Token counts are **factual** and always reported. Money is an **estimate** and
+only appears when at least one price rate is configured:
+
+```
+costUsd = inputTokens / 1e6 * DEPLOY_INPUT_USD_PER_MTOK
+        + outputTokens / 1e6 * DEPLOY_OUTPUT_USD_PER_MTOK
+```
+
+With both rates at `0.0` the API omits `costUsd` and stores `0` instead of
+pretending a call was free. When the provider sends no `usage` at all, the
+response carries no `usage` object either; the store records a zero-token row so
+the successful call is still auditable. Blocked or failed requests never reach
+the model and are not recorded as usage.
 
 Note on `zai-org/glm-5.3-flash`: it reasons by default and returns
 `content: ""` with `finish_reason: "length"` when the budget is small. The
@@ -60,7 +82,7 @@ curl -s localhost:3214/api/config \
 ## Test
 
 ```bash
-cargo test              # 40 contract tests, no network required
+cargo test              # 43 contract tests, no network required
 ./scripts/smoke.sh      # against a running instance
 ```
 
@@ -72,7 +94,7 @@ Identical to the Node server, plus the additive admin/inbox endpoints below:
 |---|---|---|
 | GET | `/health` | store status |
 | GET | `/api/config` | preset contexts |
-| POST | `/api/translate` | deploy.com proxy |
+| POST | `/api/translate` | deploy.com proxy, reports token usage and cost |
 | POST | `/api/translate/predict` | ghost text, soft-fails to `""` |
 | GET | `/api/ban/status` | `{ banned: bool, … }` |
 | GET | `/api/admin/incidents` | admin |
@@ -95,30 +117,48 @@ Identical to the Node server, plus the additive admin/inbox endpoints below:
 ### Admin data
 
 The server keeps no user table. `GET /api/admin/users` derives rows from what it
-already stores: history (email, translation count, last activity), incidents
-(email, device id, device model, incident count), notifications (`targetEmail`,
-`targetDeviceId`, `sentBy`) and bans (active `user`/`device` bans mark a row and
-create one if no activity exists). Rows are merged by email, or by device id when
-an incident happened before sign-in. Response:
+already stores: history (email, translation count, last activity), usage (email,
+token totals, cost, last activity), incidents (email, device id, device model,
+incident count), notifications (`targetEmail`, `targetDeviceId`, `sentBy`) and
+bans (active `user`/`device` bans mark a row and create one if no activity
+exists). Rows are merged by email, or by device id when an incident happened
+before sign-in. Response:
 
 ```json
 { "users": [ { "email": "a@b.c", "deviceId": "…", "name": "Pixel 8",
   "lastSeen": "2026-12-20T10:00:00.000Z", "translations": 12,
-  "incidents": 1, "isBanned": false, "isAdmin": false } ], "count": 1 }
+  "incidents": 1, "inputTokens": 4200, "outputTokens": 900,
+  "costUsd": 0.0195, "isBanned": false, "isAdmin": false } ], "count": 1 }
 ```
 
 `count` is the number returned, capped at 500 and after `?query=` filtering
-(matches email, device id and name, case-insensitive).
+(matches email, device id and name, case-insensitive). A token count is `0` when
+the provider reported none, when the account has only device activity, or when
+the row predates usage accounting. `costUsd` is `0.0` unless rates are set.
 
 `GET /api/admin/stats` returns `{ "users", "translations", "incidents",
-"activeBans", "notifications", "generatedAt", "series" }`, where `series` is 14
-zero-filled UTC days, oldest first: `{ "date": "YYYY-MM-DD", "translations": N,
-"incidents": N }`.
+"activeBans", "notifications", "inputTokens", "outputTokens", "totalTokens",
+"costUsd", "generatedAt", "series" }`, where `series` is 14 zero-filled UTC
+days, oldest first: `{ "date": "YYYY-MM-DD", "translations": N, "incidents": N,
+"inputTokens": N, "outputTokens": N, "costUsd": F }`. `translations` still counts
+history rows; `inputTokens`/`outputTokens`/`costUsd` are summed from the usage
+ring, so they cover calls the client has not saved to history yet.
+
+`POST /api/translate` keeps every field it always had and adds optional
+`"usage": { "inputTokens": N, "outputTokens": N, "totalTokens": N }` and
+`"costUsd": F`. Both keys are omitted when the provider sent no usage, so an old
+client decodes the same response it did before.
+
+Usage lives in an in-memory ring of the last **50 000** successful translations
+(email, device id, tokens, cost, timestamp), under the same store lock as
+everything else. It is deliberately **not** written to MongoDB: it resets on
+restart, so a day's cost is only complete while the process has been up for that
+day. Incidents, bans and notifications are still persisted as before.
 
 With `MONGO_URI`, incidents, bans and notifications are loaded at startup, but
 history is loaded per account on first request. Until an account asks for its
-history, its rows appear only through incidents/bans/notifications. That is a
-deliberate memory bound, not an invented user.
+history, its rows appear only through usage, incidents, bans or notifications.
+That is a deliberate memory bound, not an invented user.
 
 ## Differences from the Node version
 
@@ -217,7 +257,11 @@ container is `debian:trixie-slim` with `ca-certificates` (needed for TLS to
 deploy.com and Google) and runs as a non-root user.
 
 Without `MONGO_URI` the store is in-memory and resets on restart — fine for a
-single box, not for anything you care about.
+single box, not for anything you care about. Token usage is in-memory **even
+with** MongoDB: it is a rolling window for the dashboard, so restarting the
+process starts the cost counter at zero and the retained history is only the
+last 50 000 translations. Treat the numbers as recent traffic, not as billing
+records.
 
 ## Switching over
 
