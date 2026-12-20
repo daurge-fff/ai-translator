@@ -8,6 +8,9 @@ apple/
 ├── project.yml              XcodeGen spec — the project file is generated, not edited
 ├── Slowglot.xcodeproj       generated: `xcodegen generate`
 ├── Slowglot/                app target
+├── SlowglotShare/           share extension: “Translate” in the share sheet
+├── SlowglotWidgets/         WidgetKit extension: dictation Live Activity
+├── Shared/                  types compiled into the app and the widget
 ├── SlowglotKit/             Swift package: models, API, keychain, SwiftData
 │   ├── Package.swift
 │   ├── Sources/SlowglotKit
@@ -95,7 +98,7 @@ reads as native:
 | `AuthSession.swift` | Google restore, sign-in, silent renewal, sign-out. Owns the SDK so the app never imports it |
 | `Keychain.swift` | `kSecClassGenericPassword`. `clearSession()` keeps `device.id` |
 | `Store.swift` | SwiftData: `TranslationRecord`, `ContextTemplate` |
-| `Language.swift` | The 119 languages, with lookup by code, English name or native name |
+| `Language.swift` | 218 languages plus Auto, with lookup by code, English name or native name; canonical variants lead their group |
 
 `APIClient.unauthenticated` renewal: a 401 calls the handler the app installed
 (`AuthSession.renewedToken`), which asks the Google SDK for a fresh ID token and
@@ -126,7 +129,7 @@ xcrun devicectl device process launch --device <UDID> top.clearn.slowglot \
 ## Tests
 
 ```bash
-cd apple/SlowglotKit && swift test          # 24 tests: wire format, store, keychain, languages, notifications
+cd apple/SlowglotKit && swift test          # 27 tests: wire format, store, keychain, languages, notifications
 cd apple && xcodebuild -project Slowglot.xcodeproj -scheme Slowglot \
   -destination 'platform=macOS' test        # 25 tests: app state, preferences, dictation math
 ```
@@ -204,6 +207,67 @@ so the screen never reasons about `SFSpeechRecognizer` status codes.
 The microphone and speech usage strings are localized in `en.lproj` and
 `ru.lproj` `InfoPlist.strings`; the permission prompts appear on the first tap.
 Dictation is iOS-only (`isAvailable` is false on the Mac).
+
+## Share extension
+
+`SlowglotShare` declares `com.apple.share-services` and accepts plain text, a
+web page and a URL. It shows a spinner, reads the selected text (or the page
+address from Safari), and opens `slowglot://translate?text=…`; the sheet then
+closes. `AppModel.open(_:)` turns that URL into a `TranslateHandoff`, so the
+translator opens with the text already in the field. If the person is signed
+out, the handoff waits and `applyDefaults()` restores it after sign-in.
+
+The selection is capped at 8 000 characters (the server's limit is 10 000) so
+the URL stays a reasonable size. The app's `CFBundleURLTypes` contains the
+`slowglot` scheme; the Google redirect scheme is separate.
+
+## Live Activity
+
+`Shared/DictationActivityAttributes.swift` is compiled into both the app and
+`SlowglotWidgets.appex`. `DictationActivityController` requests an activity when
+dictation starts, updates the lock state, and ends it on stop/cancel or on the
+next launch. `SlowglotWidgets` renders the compact Dynamic Island as a mic and a
+system-driven timer; the expanded and Lock Screen views add “Listening” and the
+lock state. The activity has a five-minute stale date so a killed app cannot
+leave it on screen forever.
+
+The widget deliberately does not animate a waveform: that would require an
+update per frame and drain the battery. `NSSupportsLiveActivities` is in the app
+`Info.plist`; on macOS the controller is a no-op.
+
+## Admin
+
+`AdminView` now opens with an overview and an accounts list before the incident
+and ban sections. It reads `GET /api/admin/users` and `GET /api/admin/stats`
+(server code in `server-rust`, deployment required). Until that server is
+deployed it derives the same list from incidents and bans and shows “—” for
+translations, so the screen is usable rather than empty.
+
+An account row opens `AdminUserSheet`: block the account or the device with a
+reason, optional expiry and optional notification; send a one-off message; lift
+an existing ban. The overview uses `GroupBox` tiles and a Swift Charts bar chart
+for the last 14 days. The existing incident triage and ban list stay below.
+
+## Inbox and situations
+
+The inbox has the same selection language as History: Edit, Select all, a
+destructive bar with a count, and delete-all confirmation. Bulk deletion uses
+the new server routes and falls back to one request per row on an older server.
+
+The situation chip shows the saved situation's **title**; the full text is what
+the model receives. History stores only the text, so reopening a row resolves
+the title from the user's saved situations. Free text with no title shows as
+itself.
+
+## Security
+
+The server enforces field limits (`sourceText` 10 000, `userContext` 2 000,
+language tags 64), a 256 KiB body limit, control-character rejection and
+per-field injection scoring that covers both the text and the situation.
+Google ID tokens are pinned to `accounts.google.com` with audience and expiry
+validation; admin routes require an admin token; rate limiting is global. The
+Swift client only ever sees server error messages and never holds the model
+provider key. `server-rust` has 70 tests covering these paths.
 
 ## Privacy
 

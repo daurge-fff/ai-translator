@@ -233,6 +233,97 @@ public struct NotificationsEnvelope: Codable, Sendable {
     public let notifications: [AppNotification]
 }
 
+// MARK: - Admin data
+
+public struct AdminUser: Codable, Hashable, Sendable, Identifiable {
+    public let email: String
+    public let deviceId: String
+    public let name: String
+    public let lastSeen: String
+    public let translations: Int
+    public let incidents: Int
+    public let isBanned: Bool
+    public let isAdmin: Bool
+
+    public var id: String { email.isEmpty ? deviceId : email }
+
+    public init(
+        email: String,
+        deviceId: String,
+        name: String,
+        lastSeen: String,
+        translations: Int,
+        incidents: Int,
+        isBanned: Bool,
+        isAdmin: Bool
+    ) {
+        self.email = email
+        self.deviceId = deviceId
+        self.name = name
+        self.lastSeen = lastSeen
+        self.translations = translations
+        self.incidents = incidents
+        self.isBanned = isBanned
+        self.isAdmin = isAdmin
+    }
+
+    public var lastSeenDate: Date? { ISODate.parse(lastSeen) }
+    public var display: String { email.isEmpty ? deviceId : email }
+    public var initials: String {
+        let source = email.isEmpty ? name : email
+        let letters = source.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+        return letters.isEmpty ? "?" : letters.uppercased()
+    }
+}
+
+public struct AdminStats: Codable, Hashable, Sendable {
+    public struct Day: Codable, Hashable, Sendable, Identifiable {
+        public let date: String
+        public let translations: Int
+        public let incidents: Int
+        public var id: String { date }
+    }
+
+    public let users: Int
+    public let translations: Int
+    public let incidents: Int
+    public let activeBans: Int
+    public let notifications: Int
+    public let generatedAt: String
+    public let series: [Day]
+
+    public init(
+        users: Int = 0,
+        translations: Int = 0,
+        incidents: Int = 0,
+        activeBans: Int = 0,
+        notifications: Int = 0,
+        generatedAt: String = "",
+        series: [Day] = []
+    ) {
+        self.users = users
+        self.translations = translations
+        self.incidents = incidents
+        self.activeBans = activeBans
+        self.notifications = notifications
+        self.generatedAt = generatedAt
+        self.series = series
+    }
+}
+
+public struct AdminUsersEnvelope: Codable, Sendable {
+    public let users: [AdminUser]
+    public let count: Int?
+}
+
+public struct NotificationBulkDelete: Codable, Sendable {
+    public let ids: [String]
+
+    public init(ids: [String]) {
+        self.ids = ids
+    }
+}
+
 /// `POST /api/notifications/send` — an admin message to one account or device.
 /// The recipient sees it in the app on next launch, which is how a warning or a
 /// ban explanation reaches someone without email.

@@ -21,8 +21,12 @@ struct SlowglotApp: App {
                 // the per-app language iOS chose, not the system locale.
                 .environment(\.locale, Locale(identifier: model.strings.code))
                 .onOpenURL { url in
-                    // A Google redirect, or nothing: the kit owns the SDK.
-                    AuthSession.handle(url)
+                    // A Google redirect, or a slowglot:// handoff from the
+                    // share extension. The kit owns the SDK; the app owns the
+                    // translator.
+                    if !AuthSession.handle(url) {
+                        model.open(url)
+                    }
                 }
                 .task { await model.bootstrap() }
                 .modifier(AppStore(container: container))

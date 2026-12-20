@@ -25,6 +25,7 @@ struct TranslateScreen: View {
     @State private var sourceLang: Language = .auto
     @State private var targetLang: Language = .auto
     @State private var situation = ""
+    @State private var situationTitle = ""
     @State private var isTranslating = false
     @State private var errorMessage: String?
     @State private var lastRequest: TranslateRequest?
@@ -157,7 +158,11 @@ struct TranslateScreen: View {
         }
         .sheet(isPresented: $showingSituation) {
             NavigationStack {
-                SituationPickerSheet(selection: $situation, strings: strings)
+                SituationPickerSheet(
+                    selection: $situation,
+                    title: $situationTitle,
+                    strings: strings
+                )
             }
         }
         .toolbar {
@@ -180,14 +185,16 @@ struct TranslateScreen: View {
             // so the base text is only safe to drop once the engine is idle.
             dictationLocked = false
             dictationBase = ""
+            DictationActivity.end()
             if translateAfterDictation {
                 translateAfterDictation = false
                 Task { await translateNow(force: true) }
             }
         }
         .onChange(of: model.pendingContext) { _, new in
-            if let new, !new.isEmpty {
-                situation = new
+            if let new {
+                situation = new.text
+                situationTitle = new.title
                 model.pendingContext = nil
             }
         }
@@ -387,8 +394,15 @@ struct TranslateScreen: View {
                 .transition(.opacity)
             } else {
                 Text("\(sourceText.count)")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.tint.opacity(0.12), in: .capsule)
+                    .frame(minHeight: 24)
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.2), value: sourceText.count)
+                    .accessibilityLabel("\(sourceText.count) \(strings.charactersLabel)")
 
                 Button {
                     speak(sourceText, as: sourceLang, .source)
@@ -449,7 +463,7 @@ struct TranslateScreen: View {
             HStack(spacing: 5) {
                 Image(systemName: situation.isEmpty ? "text.book.closed" : "text.book.closed.fill")
                     .font(.footnote)
-                Text(situation.isEmpty ? strings.situation : situation)
+                Text(situationChipTitle)
                     .font(.subheadline)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -460,6 +474,23 @@ struct TranslateScreen: View {
         .buttonStyle(.glass)
         .tint(.primary)
         .accessibilityLabel(strings.situation)
+    }
+
+    /// The chip names the situation, not its instructions. A saved situation
+    /// carries a title; free text has none, so the text itself is the best label.
+    private var situationChipTitle: String {
+        if !situationTitle.isEmpty { return situationTitle }
+        return situation.isEmpty ? strings.situation : situation
+    }
+
+    /// History stores the situation text, not its title. Resolve the title from
+    /// the user's saved situations so reopening a row restores the same chip.
+    private func storedSituationTitle(for text: String) -> String {
+        guard !text.isEmpty else { return "" }
+        let descriptor = FetchDescriptor<ContextTemplate>(
+            predicate: #Predicate { $0.situation == text }
+        )
+        return (try? context.fetch(descriptor))?.first?.title ?? ""
     }
 
     // MARK: Result
@@ -673,6 +704,7 @@ struct TranslateScreen: View {
         sourceLang = handoff.sourceLang
         targetLang = handoff.targetLang
         situation = handoff.context
+        situationTitle = storedSituationTitle(for: handoff.context)
         errorMessage = nil
 
         if let stored = handoff.result, !stored.isEmpty {
@@ -870,6 +902,7 @@ struct TranslateScreen: View {
         translateAfterDictation = false
         dictation.reset()
         dictation.start(locale: dictationLocale)
+        DictationActivity.start()
     }
 
     /// The finger crossed the lock threshold, or the control was tapped. From
@@ -877,6 +910,7 @@ struct TranslateScreen: View {
     private func lockDictation() {
         guard !dictationLocked else { return }
         withAnimation(.snappy(duration: 0.2)) { dictationLocked = true }
+        DictationActivity.setLocked(true)
         Haptics.selection()
     }
 
@@ -890,12 +924,14 @@ struct TranslateScreen: View {
         }
         dictationLocked = false
         translateAfterDictation = preferences.autoTranslate
+        DictationActivity.end()
         dictation.stop()
     }
 
     private func cancelDictation() {
         translateAfterDictation = false
         dictationLocked = false
+        DictationActivity.end()
         let original = dictationBase
         dictation.cancel()
         sourceText = original
@@ -989,14 +1025,23 @@ enum Speech {
 
     static func speak(_ text: String, locale: String, finished: @escaping () -> Void) {
         synthesizer.stopSpeaking(at: .immediate)
+
+        // The catalogue now covers most of the world, but the system ships
+        // voices for far fewer locales. Without a voice for the requested
+        // language, `AVSpeechSynthesizer` would read the text with the default
+        // voice — the wrong language. Stay silent instead and let the button
+        // return to its idle state.
+        guard let voice = AVSpeechSynthesisVoice(language: locale) else {
+            finished()
+            return
+        }
+
         delegate.onFinish = finished
         if synthesizer.delegate !== delegate { synthesizer.delegate = delegate }
 
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: locale)
+        utterance.voice = voice
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-        // The catalogue has 119 languages; a missing voice still reads, just in
-        // the system default, and the delegate still fires.
         synthesizer.speak(utterance)
     }
 

@@ -157,6 +157,13 @@ extension Strings {
         deleteNotificationTitle: "Delete this notification?",
         deleteNotificationMessage: "It disappears from every inbox it was sent to.",
 
+        selectAll: "Select all",
+        deselectAll: "Deselect all",
+        deleteAllNotificationsTitle: "Delete all notifications?",
+        deleteAllNotificationsMessage: "Every message in this inbox will be removed from this account.",
+        deleteSelectedNotificationsTitle: "Delete the selected notifications?",
+        deleteSelectedNotificationsMessage: "They will be removed from this account.",
+
         sessionExpiredTitle: "Session expired",
         sessionExpiredMessage: "Sign in again to keep translating. Your saved history stays on this device.",
         signInAction: "Sign in",
@@ -177,7 +184,9 @@ extension Strings {
         done: "Done",
         close: "Close",
         error: "Couldn't refresh",
-        notNow: "Not now"
+        notNow: "Not now",
+        charactersLabel: "characters",
+        more: "More"
     )
 }
 
@@ -339,6 +348,13 @@ extension Strings {
         deleteNotificationTitle: "Удалить это уведомление?",
         deleteNotificationMessage: "Оно исчезнет у всех, кому было отправлено.",
 
+        selectAll: "Выбрать все",
+        deselectAll: "Снять выбор",
+        deleteAllNotificationsTitle: "Удалить все уведомления?",
+        deleteAllNotificationsMessage: "Все сообщения из этого ящика будут удалены из аккаунта.",
+        deleteSelectedNotificationsTitle: "Удалить выбранные уведомления?",
+        deleteSelectedNotificationsMessage: "Они будут удалены из аккаунта.",
+
         sessionExpiredTitle: "Сессия истекла",
         sessionExpiredMessage: "Войдите снова, чтобы продолжить перевод. Сохранённая история останется на этом устройстве.",
         signInAction: "Войти",
@@ -359,6 +375,8 @@ extension Strings {
         done: "Готово",
         close: "Закрыть",
         error: "Не удалось обновить",
-        notNow: "Не сейчас"
+        notNow: "Не сейчас",
+        charactersLabel: "символов",
+        more: "Ещё"
     )
 }

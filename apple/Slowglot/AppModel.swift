@@ -10,6 +10,13 @@ enum AppTab: Hashable {
     case profile
 }
 
+/// A situation handed from Contexts to the translator. The title is what the
+/// chip shows; the text is what the model receives.
+struct SituationHandoff: Hashable, Sendable {
+    var title: String
+    var text: String
+}
+
 /// A translation handed from History or Contexts to the translator.
 ///
 /// `result` is the point: reopening a history row shows the stored answer and
@@ -41,7 +48,7 @@ final class AppModel {
     /// Set by History/Contexts, consumed by Translate.
     var handoff: TranslateHandoff?
     /// Set to jump to the translator after applying a context.
-    var pendingContext: String?
+    var pendingContext: SituationHandoff?
 
     var ban: BanStatus = .clear
     /// The signed-in account's inbox, newest first. Kept here rather than in the
@@ -78,6 +85,7 @@ final class AppModel {
     /// Restore the session, push the token into the client, then refresh the
     /// values the chrome shows. Safe to call more than once.
     func bootstrap() async {
+        DictationActivity.end()
         refreshStrings()
 
         #if DEBUG
@@ -185,6 +193,29 @@ final class AppModel {
         try? await api.deleteNotification(id)
     }
 
+    /// Deletes several inbox rows. The bulk route is one request; an older
+    /// server answers 404, so the per-row route is the fallback.
+    func deleteNotifications(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        notifications.removeAll { ids.contains($0.id) }
+        do {
+            try await api.deleteNotifications(ids: ids)
+        } catch {
+            for id in ids { try? await api.deleteNotification(id) }
+        }
+    }
+
+    func deleteAllNotifications() async {
+        let ids = notifications.map(\.id)
+        guard !ids.isEmpty else { return }
+        notifications.removeAll()
+        do {
+            try await api.clearNotifications()
+        } catch {
+            for id in ids { try? await api.deleteNotification(id) }
+        }
+    }
+
     /// The reachability row in Profile. `health` is unauthenticated, so this
     /// answers even when the token is the thing that is wrong.
     func checkServer() async {
@@ -201,6 +232,29 @@ final class AppModel {
         if current.code != strings.code {
             strings = current
         }
+    }
+
+    // MARK: Deep links
+
+    /// `slowglot://translate?text=…` from the share extension. If the person is
+    /// signed out the handoff waits; the translator restores it on first appear.
+    func open(_ url: URL) {
+        guard url.scheme == "slowglot", url.host == "translate" else { return }
+        let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first { $0.name == "text" }?
+            .value ?? ""
+        guard !text.isEmpty else { return }
+
+        let pair = defaultPair
+        handoff = TranslateHandoff(
+            sourceText: text,
+            sourceLang: pair.source,
+            targetLang: pair.target,
+            context: "",
+            result: nil
+        )
+        selectedTab = .translate
     }
 
     // MARK: Language defaults

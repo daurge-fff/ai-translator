@@ -73,7 +73,7 @@ struct ContextsScreen: View {
                 Section(strings.presets) {
                     ForEach(presets) { preset in
                         Button {
-                            use(preset.context)
+                            use(preset.title, preset.context)
                         } label: {
                             ContextRow(
                                 title: preset.title,
@@ -85,7 +85,7 @@ struct ContextsScreen: View {
                         .buttonStyle(.plain)
                         .swipeActions(edge: .trailing) {
                             Button {
-                                use(preset.context)
+                                use(preset.title, preset.context)
                             } label: {
                                 Label(strings.use, systemImage: "arrow.turn.down.right")
                             }
@@ -99,7 +99,7 @@ struct ContextsScreen: View {
                 Section(strings.myContexts) {
                     ForEach(orderedTemplates) { template in
                         Button {
-                            use(template.situation)
+                            use(template.title, template.situation)
                         } label: {
                             ContextRow(
                                 title: template.title,
@@ -171,8 +171,8 @@ struct ContextsScreen: View {
     }
 
     /// Applies the situation and jumps to the translator.
-    private func use(_ situation: String) {
-        model.pendingContext = situation
+    private func use(_ title: String, _ text: String) {
+        model.pendingContext = SituationHandoff(title: title, text: text)
         model.selectedTab = .translate
         Haptics.selection()
     }

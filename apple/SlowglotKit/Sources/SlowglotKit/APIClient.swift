@@ -185,6 +185,17 @@ public actor APIClient {
         _ = try await send("DELETE", "/api/notifications/\(id)")
     }
 
+    /// Deletes the visible subset of `ids` in one request, for the inbox's
+    /// multi-select. Falls back to `deleteNotification` in `AppModel` when the
+    /// deployed server predates the bulk route.
+    public func deleteNotifications(ids: [String]) async throws {
+        _ = try await send("POST", "/api/notifications/delete", body: NotificationBulkDelete(ids: ids))
+    }
+
+    public func clearNotifications() async throws {
+        _ = try await send("DELETE", "/api/notifications")
+    }
+
     // MARK: History
 
     public func history() async throws -> [HistoryEntry] {
@@ -241,6 +252,21 @@ public actor APIClient {
             }
         }
         return bans.sorted { $0.bannedAt > $1.bannedAt }
+    }
+
+    // MARK: Admin accounts
+
+    public func adminUsers(query: String? = nil) async throws -> [AdminUser] {
+        var items: [URLQueryItem] = []
+        if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            items.append(URLQueryItem(name: "query", value: query))
+        }
+        let envelope: AdminUsersEnvelope = try await request("GET", "/api/admin/users", query: items)
+        return envelope.users
+    }
+
+    public func adminStats() async throws -> AdminStats {
+        try await request("GET", "/api/admin/stats")
     }
 
     public func addBan(_ ban: BanRequest) async throws {

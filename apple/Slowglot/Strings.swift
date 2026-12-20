@@ -175,6 +175,12 @@ struct Strings: Sendable {
     let sentBy: String
     let deleteNotificationTitle: String
     let deleteNotificationMessage: String
+    let selectAll: String
+    let deselectAll: String
+    let deleteAllNotificationsTitle: String
+    let deleteAllNotificationsMessage: String
+    let deleteSelectedNotificationsTitle: String
+    let deleteSelectedNotificationsMessage: String
 
     // Session
     let sessionExpiredTitle: String
@@ -200,6 +206,8 @@ struct Strings: Sendable {
     let close: String
     let error: String
     let notNow: String
+    let charactersLabel: String
+    let more: String
 
     // Legal documents. Closures, not stored strings: the catalogue is a `let`,
     // and the documents are long enough that copying them into each instance

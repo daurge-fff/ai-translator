@@ -14,6 +14,11 @@ struct AdminView: View {
 
     @State private var bans: [Ban] = []
     @State private var incidents: [Incident] = []
+    @State private var users: [AdminUser] = []
+    @State private var stats: AdminStats?
+    @State private var notificationCount = 0
+    @State private var query = ""
+    @State private var selectedUser: AdminUser?
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var expanded: Set<String> = []
@@ -51,6 +56,9 @@ struct AdminView: View {
 
     var body: some View {
         List {
+            overviewSection
+            accountsSection
+
             Section {
                 NavigationLink {
                     AdminNotificationsView(strings: strings)
@@ -83,8 +91,14 @@ struct AdminView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .searchable(text: $query, prompt: "Search accounts")
         .refreshable { await load() }
         .task { await load() }
+        .sheet(item: $selectedUser) { user in
+            AdminUserSheet(user: user, strings: strings) {
+                await load()
+            }
+        }
         .sheet(item: $action) { action in
             NavigationStack {
                 switch action {
@@ -111,6 +125,86 @@ struct AdminView: View {
             Button(strings.dismiss, role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
+        }
+    }
+
+    // MARK: Overview and accounts
+
+    private var filteredUsers: [AdminUser] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return users }
+        return users.filter {
+            $0.display.lowercased().contains(needle)
+                || $0.deviceId.lowercased().contains(needle)
+                || $0.name.lowercased().contains(needle)
+        }
+    }
+
+    private var overviewSection: some View {
+        Section {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                AdminStatTile(
+                    value: "\(stats?.users ?? users.count)",
+                    label: "Accounts",
+                    symbol: "person.2.fill",
+                    tint: .blue
+                )
+                AdminStatTile(
+                    value: stats.map { $0.translations.formatted() } ?? "—",
+                    label: "Translations",
+                    symbol: "character.bubble.fill",
+                    tint: .teal
+                )
+                AdminStatTile(
+                    value: "\(stats?.incidents ?? incidents.count)",
+                    label: "Blocked attempts",
+                    symbol: "shield.lefthalf.filled",
+                    tint: .orange
+                )
+                AdminStatTile(
+                    value: "\(stats?.activeBans ?? bans.count)",
+                    label: "Active bans",
+                    symbol: "nosign",
+                    tint: .red
+                )
+            }
+            .padding(.vertical, 2)
+
+            if let stats, !stats.series.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    AdminActivityChart(series: stats.series)
+                    Text("Translations, last 14 days")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        } header: {
+            Text("Overview")
+        }
+    }
+
+    private var accountsSection: some View {
+        Section {
+            if users.isEmpty {
+                Text("No accounts have been seen yet.")
+                    .foregroundStyle(.secondary)
+            } else if filteredUsers.isEmpty {
+                Text("No accounts match “\(query)”.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(filteredUsers) { user in
+                    Button {
+                        selectedUser = user
+                    } label: {
+                        AdminUserRow(user: user)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } header: {
+            Text("Accounts")
+        } footer: {
+            Text("Derived from history, blocked attempts, notifications and bans. Tap an account to block it or send a message.")
         }
     }
 
@@ -334,13 +428,91 @@ struct AdminView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            async let bans = model.api.accessControl()
-            async let incidents = model.api.incidents()
-            self.bans = try await bans
-            self.incidents = try await incidents.sorted { $0.timestamp > $1.timestamp }
+            async let bansTask = model.api.accessControl()
+            async let incidentsTask = model.api.incidents()
+            async let usersTask = try? model.api.adminUsers()
+            async let statsTask = try? model.api.adminStats()
+            async let notificationsTask = try? model.api.allNotifications()
+
+            self.bans = try await bansTask
+            self.incidents = try await incidentsTask.sorted { $0.timestamp > $1.timestamp }
+
+            let loadedUsers = await usersTask
+            self.stats = await statsTask
+            self.notificationCount = (await notificationsTask)?.count ?? 0
+            self.users = (loadedUsers?.isEmpty == false) ? loadedUsers! : derivedUsers()
+            errorMessage = nil
         } catch {
             errorMessage = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            self.users = derivedUsers()
         }
+    }
+
+    /// Older deployments do not have the accounts endpoint yet. The incidents,
+    /// bans and messages still name real people, so the list is usable before
+    /// the server catches up; translation counts stay unknown rather than zero.
+    private func derivedUsers() -> [AdminUser] {
+        struct Row {
+            var email = ""
+            var device = ""
+            var name = ""
+            var lastSeen = ""
+            var incidents = 0
+            var banned = false
+        }
+
+        var rows: [String: Row] = [:]
+        for incident in incidents {
+            let email = incident.user
+            let key = (!email.isEmpty && email != "anonymous") ? email : incident.deviceId
+            guard !key.isEmpty else { continue }
+
+            var row = rows[key] ?? Row()
+            if row.email.isEmpty, email != "anonymous" { row.email = email }
+            if row.device.isEmpty { row.device = incident.deviceId }
+            if row.name.isEmpty, let model = incident.deviceModel { row.name = model }
+            if incident.timestamp > row.lastSeen { row.lastSeen = incident.timestamp }
+            row.incidents += 1
+            rows[key] = row
+        }
+
+        for ban in bans where !ban.value.isEmpty {
+            let key = ban.value
+            var row = rows[key] ?? Row()
+            if ban.type == "user" {
+                row.email = ban.value
+            } else {
+                row.device = ban.value
+            }
+            row.banned = true
+            rows[key] = row
+        }
+
+        // The signed-in operator is a real account even on a fresh server with
+        // no history yet, and they should be able to test a notification on
+        // themselves from this list.
+        if case .signedIn(let profile) = model.auth.state {
+            var row = rows[profile.email] ?? Row()
+            row.email = profile.email
+            row.name = profile.displayName
+            row.lastSeen = adminISO(Date())
+            rows[profile.email] = row
+        }
+
+        return rows.values
+            .map { row in
+                AdminUser(
+                    email: row.email,
+                    deviceId: row.device,
+                    name: row.name,
+                    lastSeen: row.lastSeen,
+                    translations: 0,
+                    incidents: row.incidents,
+                    isBanned: row.banned,
+                    isAdmin: UserProfile.adminEmails.contains(row.email.lowercased())
+                )
+            }
+            .sorted { $0.lastSeen > $1.lastSeen }
     }
 
     private func block(_ request: BanRequest, warning: NotificationRequest?) async {

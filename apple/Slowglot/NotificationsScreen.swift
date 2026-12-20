@@ -7,7 +7,8 @@ import SlowglotKit
 /// The rows are the system's `List` rows with a plain SF Symbol; unread is a
 /// dot and a heavier title, which is the shape people already know from Mail.
 /// Opening a message is what marks it read, so there is no "mark read" tap
-/// target to miss.
+/// target to miss. Selection mode mirrors History: the same checkmarks, the
+/// same delete bar, and a destructive confirmation only when the loss is real.
 struct NotificationsScreen: View {
     let strings: Strings
 
@@ -16,8 +17,11 @@ struct NotificationsScreen: View {
     /// Starts `true`: the first frame has no rows yet, and announcing an empty
     /// inbox before the first answer would be wrong.
     @State private var isLoading = true
-    @State private var isMarkingAll = false
     @State private var errorMessage: String?
+    @State private var selection = Set<String>()
+    @State private var isSelecting = false
+    @State private var showingDeleteAll = false
+    @State private var showingDeleteSelected = false
 
     var body: some View {
         Group {
@@ -40,6 +44,11 @@ struct NotificationsScreen: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .toolbar { toolbar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isSelecting {
+                selectionBar
+            }
+        }
         .refreshable { await reload() }
         .safeAreaInset(edge: .top, spacing: 0) {
             // A failed pull keeps the rows already on screen and says so above
@@ -58,6 +67,33 @@ struct NotificationsScreen: View {
                 .padding(.bottom, 8)
             }
         }
+        .confirmationDialog(
+            strings.deleteAllNotificationsTitle,
+            isPresented: $showingDeleteAll,
+            titleVisibility: .visible
+        ) {
+            Button(strings.deleteAll, role: .destructive) {
+                Task {
+                    await model.deleteAllNotifications()
+                    endSelecting()
+                }
+            }
+            Button(strings.cancel, role: .cancel) {}
+        } message: {
+            Text(strings.deleteAllNotificationsMessage)
+        }
+        .confirmationDialog(
+            strings.deleteSelectedNotificationsTitle,
+            isPresented: $showingDeleteSelected,
+            titleVisibility: .visible
+        ) {
+            Button(strings.delete, role: .destructive) {
+                Task { await deleteSelected() }
+            }
+            Button(strings.cancel, role: .cancel) {}
+        } message: {
+            Text(strings.deleteSelectedNotificationsMessage)
+        }
         .task {
             // Bootstrap already pulled the inbox for the badge, so opening the
             // screen is free when it is loaded; only an empty list asks again.
@@ -74,10 +110,39 @@ struct NotificationsScreen: View {
     private var list: some View {
         List {
             ForEach(model.notifications) { notification in
-                NavigationLink {
-                    NotificationDetail(notification: notification)
-                } label: {
-                    NotificationRow(notification: notification, strings: strings)
+                if isSelecting {
+                    Button {
+                        toggle(notification.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            NotificationRow(notification: notification, strings: strings)
+
+                            Image(systemName: selection.contains(notification.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(
+                                    selection.contains(notification.id)
+                                        ? AnyShapeStyle(.tint)
+                                        : AnyShapeStyle(.tertiary)
+                                )
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selection.contains(notification.id) ? .isSelected : [])
+                } else {
+                    NavigationLink {
+                        NotificationDetail(notification: notification)
+                    } label: {
+                        NotificationRow(notification: notification, strings: strings)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            Task { await model.deleteNotifications([notification.id]) }
+                        } label: {
+                            Label(strings.delete, systemImage: "trash")
+                        }
+                    }
                 }
             }
         }
@@ -128,18 +193,88 @@ struct NotificationsScreen: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            // Reading is not destructive, so it needs no confirmation — only a
-            // button that appears when there is something to read.
-            if model.unreadNotifications > 0 {
-                Button(strings.markAllRead) {
-                    Task { await markAllRead() }
+            if isSelecting {
+                Button(strings.doneSelecting) { endSelecting() }
+            } else {
+                Menu {
+                    if model.unreadNotifications > 0 {
+                        Button {
+                            Task { await model.markAllNotificationsRead() }
+                        } label: {
+                            Label(strings.markAllRead, systemImage: "checkmark.circle")
+                        }
+                    }
+
+                    Button {
+                        withAnimation { isSelecting = true }
+                    } label: {
+                        Label(strings.select, systemImage: "checkmark.circle")
+                    }
+
+                    Button(role: .destructive) {
+                        showingDeleteAll = true
+                    } label: {
+                        Label(strings.deleteAll, systemImage: "trash")
+                    }
+                    .disabled(model.notifications.isEmpty)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
-                .disabled(isMarkingAll)
+                .accessibilityLabel(strings.more)
             }
         }
     }
 
+    /// The bottom bar is the same shape as History's: a select-all shortcut on
+    /// the left, the destructive action with a count on the right.
+    private var selectionBar: some View {
+        HStack {
+            Button(selection.count == model.notifications.count ? strings.deselectAll : strings.selectAll) {
+                if selection.count == model.notifications.count {
+                    selection.removeAll()
+                } else {
+                    selection = Set(model.notifications.map(\.id))
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            Button(role: .destructive) {
+                showingDeleteSelected = true
+            } label: {
+                Text(selection.isEmpty ? strings.deleteSelected : "\(strings.deleteSelected) (\(selection.count))")
+                    .fontWeight(.medium)
+            }
+            .disabled(selection.isEmpty)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
     // MARK: Actions
+
+    private func toggle(_ id: String) {
+        if selection.contains(id) {
+            selection.remove(id)
+        } else {
+            selection.insert(id)
+        }
+        Haptics.selection()
+    }
+
+    private func endSelecting() {
+        withAnimation {
+            isSelecting = false
+            selection.removeAll()
+        }
+    }
+
+    private func deleteSelected() async {
+        await model.deleteNotifications(Array(selection))
+        endSelecting()
+    }
 
     /// Reads the inbox through the client rather than `refreshNotifications()`:
     /// that method swallows the error, and this screen has to say a refresh
@@ -156,12 +291,6 @@ struct NotificationsScreen: View {
         } catch {
             errorMessage = describe(error)
         }
-    }
-
-    private func markAllRead() async {
-        isMarkingAll = true
-        defer { isMarkingAll = false }
-        await model.markAllNotificationsRead()
     }
 
     private func describe(_ error: Error) -> String {

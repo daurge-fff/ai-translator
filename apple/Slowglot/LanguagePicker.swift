@@ -75,6 +75,7 @@ struct LanguagePicker: View {
 /// it a half sheet on iPhone that can be pulled to full height.
 struct SituationPickerSheet: View {
     @Binding var selection: String
+    @Binding var title: String
     let strings: Strings
 
     @Environment(\.dismiss) private var dismiss
@@ -136,7 +137,11 @@ struct SituationPickerSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button(strings.done) {
-                    selection = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    selection = text
+                    // A saved situation keeps its title for the chip; free text
+                    // has no title and shows as itself.
+                    title = ordered.first { $0.situation == text }?.title ?? ""
                     dismiss()
                 }
             }
