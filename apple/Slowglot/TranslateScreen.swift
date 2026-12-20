@@ -224,8 +224,10 @@ struct TranslateScreen: View {
     // MARK: Language pair
 
     private var languagePair: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             languageButton(side: .source, language: sourceLang)
+                .buttonStyle(.glass)
+                .tint(.primary)
                 .frame(maxWidth: .infinity)
 
             Button {
@@ -234,21 +236,16 @@ struct TranslateScreen: View {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(.circle)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.tint)
+            .buttonStyle(.glass)
+            .tint(.primary)
             .disabled(sourceLang.isAuto)
             .accessibilityLabel(strings.swapLanguages)
 
             languageButton(side: .target, language: targetLang)
+                .buttonStyle(.glass)
+                .tint(.primary)
                 .frame(maxWidth: .infinity)
-        }
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 18))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(.separator.opacity(0.5), lineWidth: 0.5)
         }
     }
 
@@ -259,7 +256,7 @@ struct TranslateScreen: View {
             VStack(spacing: 2) {
                 Text(side == .source ? strings.sourceLanguage : strings.targetLanguage)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                 HStack(spacing: 5) {
                     if !language.flag.isEmpty {
                         Text(language.flag)
@@ -267,6 +264,7 @@ struct TranslateScreen: View {
                     }
                     Text(language.isAuto && side == .source ? strings.detectLanguage : language.shortName)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -274,7 +272,6 @@ struct TranslateScreen: View {
             .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(
             side == .source
                 ? "\(strings.sourceLanguage): \(language.displayName)"
@@ -351,10 +348,10 @@ struct TranslateScreen: View {
             if dictation.phase == .recording, !dictationLocked {
                 Label(strings.dictationSlideToLock, systemImage: "chevron.up")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(.thinMaterial, in: .capsule)
+                    .glassEffect(.regular, in: .capsule)
                     .padding(.trailing, 4)
                     .offset(y: -62)
                     .allowsHitTesting(false)
@@ -375,28 +372,24 @@ struct TranslateScreen: View {
                 } label: {
                     Label(strings.pasteAction, systemImage: "doc.on.clipboard")
                         .font(.subheadline.weight(.medium))
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
+                .buttonStyle(.glass)
+                .tint(.primary)
                 .disabled(clipboardIsEmpty)
                 .transition(.opacity)
             } else {
                 Text("\(sourceText.count)")
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
 
                 Button {
                     speak(sourceText, as: sourceLang, .source)
                 } label: {
                     Image(systemName: speaking == .source ? "speaker.wave.2.fill" : "speaker.wave.2")
                         .font(.body.weight(.medium))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
+                .buttonStyle(.glass)
+                .tint(.primary)
                 .accessibilityLabel("Read the source aloud")
 
                 Button {
@@ -407,13 +400,11 @@ struct TranslateScreen: View {
                         lastRequest = nil
                     }
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.tertiary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.medium))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
+                .tint(.primary)
                 .accessibilityLabel(strings.clearAction)
             }
 
@@ -452,17 +443,10 @@ struct TranslateScreen: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .foregroundStyle(situation.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minHeight: 44)
-            .background(
-                situation.isEmpty ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(.tint.opacity(0.14)),
-                in: .capsule
-            )
-            .contentShape(.capsule)
+            .foregroundStyle(.primary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .tint(.primary)
         .accessibilityLabel(strings.situation)
     }
 
@@ -512,11 +496,9 @@ struct TranslateScreen: View {
                 ShareLink(item: result) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.body.weight(.medium))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
+                .buttonStyle(.glass)
+                .tint(.primary)
                 .accessibilityLabel(strings.shareAction)
 
                 Spacer(minLength: 0)
@@ -547,12 +529,10 @@ struct TranslateScreen: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
+        .buttonStyle(.glass)
+        .tint(.primary)
         .accessibilityLabel(label)
     }
 
@@ -811,9 +791,9 @@ struct TranslateScreen: View {
         var body: some View {
             Image(systemName: "mic.fill")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.tint)
+                .foregroundStyle(.primary)
                 .padding(10)
-                .background(.fill.quaternary, in: .circle)
+                .glassEffect(.regular.interactive(), in: .circle)
                 .frame(minWidth: 44, minHeight: 44)
                 .scaleEffect(isPressed ? 1.12 : 1)
                 .animation(.snappy(duration: 0.16), value: isPressed)

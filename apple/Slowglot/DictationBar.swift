@@ -69,12 +69,12 @@ struct DictationBar: View {
                 RecordingDot()
                 Text(DictationController.clock(dictation.elapsed))
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 Image(systemName: isLocked ? "lock.fill" : "lock.open")
                     .font(.caption2)
-                    .foregroundStyle(isLocked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(.primary)
                     .contentTransition(.symbolEffect(.replace))
             }
             .accessibilityHidden(true)
@@ -90,11 +90,7 @@ struct DictationBar: View {
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .background(.regularMaterial, in: .capsule)
-        .overlay {
-            Capsule()
-                .strokeBorder(.separator.opacity(0.4), lineWidth: 0.5)
-        }
+        .glassEffect(.regular, in: .capsule)
         .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
         // One announcement for the whole row, then the two buttons; VoiceOver
         // must never walk through thirty-two bars.
@@ -111,16 +107,10 @@ struct DictationBar: View {
             onCancel()
         } label: {
             Image(systemName: "xmark")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(9)
-                .background(.fill.quaternary, in: .circle)
-                .overlay {
-                    Circle().strokeBorder(.separator.opacity(0.4), lineWidth: 0.5)
-                }
-                .contentShape(.circle)
+                .font(.body.weight(.medium))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .tint(.primary)
         .accessibilityLabel(strings.dictationCancel)
     }
 
@@ -133,13 +123,10 @@ struct DictationBar: View {
             onFinish()
         } label: {
             Image(systemName: "checkmark")
-                .font(.subheadline.weight(.semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(.white)
-                .padding(9)
-                .background(.tint, in: .circle)
-                .contentShape(.circle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glassProminent)
         .accessibilityLabel(strings.dictationFinish)
         .disabled(dictation.phase == .finishing)
     }
@@ -152,15 +139,11 @@ struct DictationBar: View {
                 .controlSize(.small)
             Text(strings.dictationPreparing)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.thinMaterial, in: .capsule)
-        .overlay {
-            Capsule()
-                .strokeBorder(.separator.opacity(0.4), lineWidth: 0.5)
-        }
+        .glassEffect(.regular, in: .capsule)
         // The capsule sits where the microphone is, even though the row under it
         // is empty, so it appears to come out of the button.
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -177,7 +160,7 @@ struct DictationBar: View {
 
             Text(message(for: failure))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 8)
@@ -185,7 +168,7 @@ struct DictationBar: View {
             #if os(iOS)
             Button(strings.openSettings) { openSettings() }
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.tint)
+                .foregroundStyle(.primary)
                 .buttonStyle(.plain)
                 .fixedSize()
             #endif
@@ -195,8 +178,8 @@ struct DictationBar: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 24, height: 24)
+                    .foregroundStyle(.primary)
+                    .padding(6)
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
@@ -204,11 +187,7 @@ struct DictationBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(.thinMaterial, in: .rect(cornerRadius: 16))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(.separator.opacity(0.4), lineWidth: 0.5)
-        }
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
     }
 
     // MARK: Messages

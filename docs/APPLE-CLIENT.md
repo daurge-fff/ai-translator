@@ -56,8 +56,17 @@ reads as native:
   has to work, so no fixed point sizes on text.
 - Colour comes from `.primary` / `.secondary` / `.tertiary` and the tint. No hex
   in views; the accent is a `Color` the user picks.
-- Blur and glass are the system's: `.regularMaterial`, `.glassProminent`,
-  `.presentationDetents`. Nothing paints its own blur.
+- Blur and glass are the system's: `.buttonStyle(.glass)` for icon and text
+  actions, `.buttonStyle(.glassProminent)` for the one primary action, and
+  `.glassEffect(.regular.interactive(), in: .circle)` for the microphone, which
+  owns a drag gesture and cannot be a plain `Button`. Never paint a capsule,
+  circle or fill behind a control by hand.
+- Glass control labels use `.primary` and `.tint(.primary)`: white on dark,
+  black on light. The accent belongs to the brand surfaces, not to a button's
+  text, and a secondary label inside glass is too faint on a phone.
+- The language pair is three glass buttons — from, swap, to — not one material
+  bar with invisible halves. Keep their heights aligned; the two-language
+  capsule is naturally taller because it carries the From/To caption.
 - Empty states are `ContentUnavailableView`, including `.search(text:)`.
 - Sheets use `.presentationDetents([.medium, .large])`; on iOS 26 they float as
   glass without extra work.
