@@ -45,7 +45,7 @@ struct SlowglotApp: App {
                     // A ban or a warning can arrive while the app is in the
                     // background. Re-reading two light endpoints on activation
                     // means the banner is current without polling.
-                    if case .signedIn = model.auth.state, !model.auth.isSigningIn {
+                    if case .signedIn = model.auth.state, !model.auth.isSigningIn, !model.isDemoSession {
                         Task { await model.refreshServerState() }
                     }
                 }
