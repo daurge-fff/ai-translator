@@ -30,6 +30,22 @@ struct AdminView: View {
     @State private var errorMessage: String?
     @State private var expanded: Set<String> = []
     @State private var action: IncidentAction?
+    @State private var tab: AdminTab = AdminTab(rawValue: DemoFlags.adminSection ?? "") ?? .overview
+
+    /// The four things an operator opens this screen for. One at a time, so
+    /// none of them is buried under another.
+    enum AdminTab: String, CaseIterable, Identifiable {
+        case overview, accounts, blocked, bans
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .overview: "Overview"
+            case .accounts: "Accounts"
+            case .blocked: "Blocked"
+            case .bans: "Bans"
+            }
+        }
+    }
 
     private enum IncidentAction: Identifiable {
         case ban(Incident, BanTarget)
@@ -66,93 +82,183 @@ struct AdminView: View {
         return activeIncidents.filter { $0.severity.lowercased() == severityFilter }
     }
 
+    /// A strip under the title instead of one long scroll: accounts and blocked
+    /// attempts each get the whole screen, and neither is hidden below the fold.
+    private var header: some View {
+        VStack(spacing: 10) {
+            Picker("Section", selection: $tab) {
+                ForEach(AdminTab.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Admin section")
+
+            if tab == .accounts {
+                searchField
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .animation(.smooth(duration: 0.25), value: tab)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search accounts", text: $query)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if tab == .blocked, !activeIncidents.isEmpty {
+                if selectingIncidents {
+                    Button("Done") {
+                        withAnimation {
+                            selectingIncidents = false
+                            incidentSelection.removeAll()
+                        }
+                    }
+                } else {
+                    severityMenu
+                    bulkMenu
+                }
+            }
+        }
+
+        if selectingIncidents {
+            // Beside the back button, where the destructive action belongs.
+            ToolbarItem(placement: .cancellationAction) {
+                Button(role: .destructive) {
+                    showingDeleteSelectedIncidents = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .disabled(incidentSelection.isEmpty)
+                .accessibilityLabel("Delete selected")
+            }
+        }
+    }
+
+    private var severityMenu: some View {
+        Menu {
+            Picker("Severity", selection: $severityFilter) {
+                Text("All severities").tag("all")
+                Text("Critical").tag("critical")
+                Text("High").tag("high")
+                Text("Medium").tag("medium")
+                Text("Low").tag("low")
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+        }
+        .accessibilityLabel("Filter by severity")
+    }
+
+    private var bulkMenu: some View {
+        Menu {
+            Button(selectingIncidents ? "Done selecting" : "Select") {
+                withAnimation {
+                    selectingIncidents.toggle()
+                    incidentSelection.removeAll()
+                }
+            }
+            Button("Select all") {
+                withAnimation {
+                    selectingIncidents = true
+                    incidentSelection = Set(filteredIncidents.map(\.id))
+                }
+            }
+            Divider()
+            Button("Delete all", role: .destructive) {
+                showingDeleteAllIncidents = true
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("Bulk actions")
+    }
+
+    @ViewBuilder
+    private var blockedSection: some View {
+        if activeIncidents.isEmpty {
+            Section {
+                ContentUnavailableView {
+                    Label("Nothing blocked", systemImage: "shield.checkered")
+                } description: {
+                    Text("Requests the filter refuses appear here with the account, the device and the pattern that matched.")
+                }
+            }
+        } else {
+            Section {
+                AdminBlockedSummaryContent(incidents: activeIncidents, stats: stats)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+
+                ForEach(filteredIncidents) { incident in
+                    incidentRow(incident)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } header: {
+                HStack {
+                    Text("Blocked attempts")
+                    Text("\(filteredIncidents.count)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("Each row is a request the server refused before it reached the model. Expanding one shows the device, the score and the pattern, and lets you act on it.")
+            }
+        }
+    }
+
     var body: some View {
         List {
-            if DemoFlags.adminSection != "blocked" {
+            switch tab {
+            case .overview:
                 AdminOverviewSection(stats: stats, users: users, incidents: incidents, bans: bans)
-                accountsSection
 
                 Section {
                     NavigationLink {
                         AdminNotificationsView(strings: strings)
                     } label: {
                         Label(strings.notificationsSent, systemImage: "paperplane.fill")
+                            .badge(notificationCount)
                     }
                 }
+            case .accounts:
+                accountsSection
+            case .blocked:
+                blockedSection
+            case .bans:
+                bansSection
             }
-
-            if !activeIncidents.isEmpty {
-                Section {
-                    AdminBlockedSummaryContent(incidents: activeIncidents, stats: stats)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-
-                    ForEach(filteredIncidents) { incident in
-                        incidentRow(incident)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-                } header: {
-                    HStack(spacing: 8) {
-                        Text("Blocked attempts")
-                        Text("\(filteredIncidents.count)")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-
-                        Spacer(minLength: 4)
-
-                        Menu {
-                            Picker("Severity", selection: $severityFilter) {
-                                Text("All severities").tag("all")
-                                Text("Critical").tag("critical")
-                                Text("High").tag("high")
-                                Text("Medium").tag("medium")
-                                Text("Low").tag("low")
-                            }
-                        } label: {
-                            Text(severityFilter == "all" ? "All" : severityFilter.capitalized)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(.fill.quaternary, in: .capsule)
-                                .frame(minHeight: 44)
-                                .contentShape(.rect)
-                        }
-                        .menuIndicator(.hidden)
-                        .menuStyle(.borderlessButton)
-                        .tint(.secondary)
-                        .accessibilityLabel("Filter blocked attempts")
-
-                        Menu {
-                            Button(selectingIncidents ? "Done selecting" : "Select") {
-                                withAnimation {
-                                    selectingIncidents.toggle()
-                                    incidentSelection.removeAll()
-                                }
-                            }
-                            Button("Delete all", role: .destructive) {
-                                showingDeleteAllIncidents = true
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(.rect)
-                        }
-                        .menuIndicator(.hidden)
-                        .menuStyle(.borderlessButton)
-                        .tint(.secondary)
-                        .accessibilityLabel("Bulk actions")
-                    }
-                } footer: {
-                    Text("Each row is a request the server refused before it reached the model. Expanding one shows the device, the score and the pattern, and lets you act on it.")
-                }
-            }
-
-            bansSection
         }
         .slowglotListChrome()
         .tabBarContentInset()
@@ -160,14 +266,10 @@ struct AdminView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .searchable(text: $query, prompt: "Search accounts")
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .toolbar { toolbar }
         .refreshable { await load() }
         .task { await load() }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if selectingIncidents {
-                incidentSelectionBar
-            }
-        }
         .confirmationDialog(
             "Delete all blocked attempts?",
             isPresented: $showingDeleteAllIncidents,
@@ -252,6 +354,7 @@ struct AdminView: View {
         }
     }
 
+    @ViewBuilder
     private var accountsSection: some View {
         Section {
             if users.isEmpty {
@@ -270,44 +373,12 @@ struct AdminView: View {
                     .buttonStyle(.plain)
                 }
             }
-        } header: {
-            Text("Accounts")
         } footer: {
             Text("Derived from history, blocked attempts, notifications and bans. Tap an account to block it or send a message.")
         }
     }
 
     // MARK: Incidents
-
-    private var incidentSelectionBar: some View {
-        HStack {
-            Button(incidentSelection.count == filteredIncidents.count ? "Deselect all" : "Select all") {
-                if incidentSelection.count == filteredIncidents.count {
-                    incidentSelection.removeAll()
-                } else {
-                    incidentSelection = Set(filteredIncidents.map(\.id))
-                }
-            }
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-
-            Spacer(minLength: 12)
-
-            Button(role: .destructive) {
-                showingDeleteSelectedIncidents = true
-            } label: {
-                Text(incidentSelection.isEmpty ? "Delete" : "Delete (\(incidentSelection.count))")
-                    .fontWeight(.medium)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-            }
-            .disabled(incidentSelection.isEmpty)
-        }
-        .font(.subheadline)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(.bar)
-    }
 
     private func clearIncidents() async {
         do {
@@ -599,7 +670,7 @@ struct AdminView: View {
 
             Spacer(minLength: 8)
 
-            AdminShareButton(filename: "incident-\(incident.id)", compact: true, size: 40) {
+            AdminShareButton(filename: "incident-\(incident.id)", compact: true, size: 40, cardHeight: 1080) {
                 AdminIncidentShareCard(incident: incident)
             }
         }

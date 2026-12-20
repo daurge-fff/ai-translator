@@ -214,7 +214,7 @@ struct AdminShareCard: View {
             footer
         }
         .padding(72)
-        .frame(width: 1080, height: 1350, alignment: .leading)
+        .frame(width: 1080, height: 1080, alignment: .leading)
         .background {
             ZStack {
                 Color(red: 0.035, green: 0.045, blue: 0.09)
@@ -353,21 +353,30 @@ struct AdminShareButton<Card: View>: View {
     let filename: String
     var compact: Bool = false
     var size: CGFloat = 30
+    /// A single incident is a square ticket; the dashboard is a 4:5 poster.
+    var cardHeight: CGFloat = 1350
     let card: () -> Card
 
     @State private var file: ShareFile?
 
-    init(filename: String, compact: Bool = false, size: CGFloat = 30, @ViewBuilder card: @escaping () -> Card) {
+    init(
+        filename: String,
+        compact: Bool = false,
+        size: CGFloat = 30,
+        cardHeight: CGFloat = 1350,
+        @ViewBuilder card: @escaping () -> Card
+    ) {
         self.filename = filename
         self.compact = compact
         self.size = size
+        self.cardHeight = cardHeight
         self.card = card
     }
 
     var body: some View {
         Button {
             let content = card()
-                .frame(width: 1080, height: 1350)
+                .frame(width: 1080, height: cardHeight)
                 .environment(\.colorScheme, .dark)
             guard let url = renderShareImage(content, name: filename) else { return }
             #if os(macOS)
@@ -527,8 +536,6 @@ struct AdminOverviewSection: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-        } header: {
-            Text("Overview")
         }
     }
 
@@ -766,40 +773,54 @@ struct AdminIncidentShareCard: View {
             Text(family)
                 .font(.system(size: 58, weight: .semibold))
                 .foregroundStyle(.white)
-                .padding(.top, 70)
+                .padding(.top, 56)
 
             Text(incident.snippet)
                 .font(.system(size: 32, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.white.opacity(0.92))
                 .lineSpacing(10)
                 .lineLimit(7)
                 .padding(28)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-                .padding(.top, 26)
+                .padding(.top, 24)
 
-            Spacer(minLength: 30)
+            if !incident.pattern.isEmpty {
+                Text(incident.pattern)
+                    .font(.system(size: 18, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.32))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .padding(.top, 14)
+            }
 
             HStack(alignment: .top, spacing: 12) {
                 stat("Score", incident.score.map(String.init) ?? "—", tint: severityTint)
                 stat("Account", incident.user.isEmpty ? "anonymous" : incident.user)
                 stat("Device", incident.deviceModel ?? "—")
             }
-            .padding(.bottom, 34)
+            .padding(.top, 40)
+
+            HStack(alignment: .top, spacing: 12) {
+                stat("System", incident.osVersion ?? "—")
+                stat("App", incident.appVersion ?? "—")
+                stat("Address", incident.ip.isEmpty ? "—" : incident.ip)
+            }
+            .padding(.top, 22)
+
+            Spacer(minLength: 32)
 
             HStack {
                 Text(ISODate.parse(incident.timestamp) ?? Date(),
                      format: .dateTime.day().month(.abbreviated).hour().minute())
                 Spacer()
-                if !incident.ip.isEmpty {
-                    Text(incident.ip)
-                }
+                Text("translator.clearn.top")
             }
             .font(.system(size: 20).monospacedDigit())
             .foregroundStyle(.white.opacity(0.38))
         }
         .padding(72)
-        .frame(width: 1080, height: 1350, alignment: .leading)
+        .frame(width: 1080, height: 1080, alignment: .leading)
         .background {
             ZStack {
                 Color(red: 0.035, green: 0.045, blue: 0.09)
@@ -845,12 +866,6 @@ struct AdminBlockedSummaryContent: View {
         return derivedPoints
     }
 
-    /// One bar on one day is not a trend, and a fourteen-day axis with a single
-    /// column reads as a broken chart. The breakdown carries the card instead.
-    private var hasSpread: Bool {
-        points.filter { $0.value > 0 }.count >= 2
-    }
-
     private var derivedPoints: [AdminSeriesPoint] {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
@@ -860,6 +875,13 @@ struct AdminBlockedSummaryContent: View {
             let count = incidents.filter { $0.timestamp.hasPrefix(prefix) }.count
             return AdminSeriesPoint(id: index, label: shortDay(prefix), value: Double(count))
         }
+    }
+
+    /// The one day that carries every incident, when there is only one: a lone
+    /// column against a fourteen-day axis needs the sentence to make sense.
+    private var singleActiveDay: String? {
+        let active = points.filter { $0.value > 0 }
+        return active.count == 1 ? active[0].label : nil
     }
 
     private var families: [(name: String, count: Int)] {
@@ -916,7 +938,7 @@ struct AdminBlockedSummaryContent: View {
                         title: "Blocked attempts",
                         subtitle: "Requests refused before the model",
                         tint: .orange,
-                        points: hasSpread ? points : [],
+                        points: points,
                         stats: severities.map {
                             AdminShareStat(label: $0.name, value: "\($0.count)", tint: $0.tint)
                         },
@@ -925,9 +947,13 @@ struct AdminBlockedSummaryContent: View {
                 }
             }
 
-            if hasSpread {
-                AdminMetricChart(points: points, tint: .orange, style: .bar)
-                    .frame(height: 120)
+            AdminMetricChart(points: points, tint: .orange, style: .bar)
+                .frame(height: 120)
+
+            if let only = singleActiveDay {
+                Text("All \(incidents.count) on \(only)")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
 
             if !severities.isEmpty {
