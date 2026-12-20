@@ -10,6 +10,7 @@ import SlowglotKit
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(Preferences.self) private var preferences
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var signInError: String?
 
@@ -61,18 +62,18 @@ struct RootView: View {
                     ProfileScreen()
                 }
             }
+            .badge(model.unreadNotifications)
         }
         #if os(macOS)
         // A sidebar instead of a tab bar: the platform's own idiom for a window
         // this wide, and the reason the macOS build looks like an app rather
         // than a stretched phone.
-        .tabViewStyle(.sidebarAdaptable)
+        .modifier(AdaptiveTabChrome(isWide: true))
         #else
-        // On iPhone the plain tab bar is correct. `sidebarAdaptable` here makes
-        // the floating bar overlap the content instead of insetting it, so only
-        // the wide layouts opt in.
-        .tabViewStyle(.automatic)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        // On iPhone the plain tab bar is correct; on iPad the system sidebar is.
+        // `sidebarAdaptable` on a phone makes the floating bar overlap the
+        // content instead of insetting it, so only the wide layout opts in.
+        .modifier(AdaptiveTabChrome(isWide: sizeClass == .regular))
         #endif
         .overlay(alignment: .top) {
             BannerHost()
@@ -82,11 +83,14 @@ struct RootView: View {
     }
 }
 
-/// Bans and session expiry, stacked over the content instead of replacing it:
-/// a ban pauses translation but leaves history and settings usable.
+/// Bans, an expired session and nothing else. A ban pauses translation but
+/// leaves history and settings usable; an expired session says so and offers the
+/// Google sheet instead of leaving a token that will never work again.
 private struct BannerHost: View {
     @Environment(AppModel.self) private var model
     @State private var dismissedBan = false
+    @State private var isSigningIn = false
+    @State private var signInFailure: String?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -104,11 +108,37 @@ private struct BannerHost: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
+
+            if model.auth.needsSignIn, !model.isDemoSession {
+                Banner(
+                    symbol: "key.slash",
+                    title: model.strings.sessionExpiredTitle,
+                    message: signInFailure ?? model.strings.sessionExpiredMessage,
+                    tint: .orange,
+                    action: isSigningIn ? nil : model.strings.signInAction
+                ) {
+                    Task { await signInAgain() }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .animation(.default, value: model.ban.banned)
+        .animation(.default, value: model.auth.needsSignIn)
         .onChange(of: model.ban.banned) { _, banned in
             if banned { dismissedBan = false }
         }
+    }
+
+    private func signInAgain() async {
+        guard !isSigningIn else { return }
+        isSigningIn = true
+        defer { isSigningIn = false }
+        if let failure = await model.auth.signIn() {
+            signInFailure = failure
+            return
+        }
+        signInFailure = nil
+        await model.didSignIn()
     }
 }
 

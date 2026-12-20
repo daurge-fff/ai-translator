@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// The tab chrome per width: a floating phone tab bar on iPhone, the system
+/// sidebar on iPad and macOS. The sidebar is the platform's idiom for a wide
+/// window; forcing the phone bar there is what makes an iPad app look stretched.
+struct AdaptiveTabChrome: ViewModifier {
+    let isWide: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.tabViewStyle(.sidebarAdaptable)
+        #else
+        if isWide {
+            content.tabViewStyle(.sidebarAdaptable)
+        } else {
+            content
+                .tabViewStyle(.automatic)
+                .tabBarMinimizeBehavior(.onScrollDown)
+        }
+        #endif
+    }
+}
+
 /// `List` chrome per platform: inset-grouped on iOS, inset on macOS. A modifier
 /// so every screen keeps the same line, and the macOS window reads like Settings
 /// instead of a spreadsheet. Named after the app to avoid colliding with

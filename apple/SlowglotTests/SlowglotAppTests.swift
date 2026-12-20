@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import SlowglotKit
 @testable import Slowglot
 
 /// App-level tests that do not need a window: the translation handoff, the
@@ -88,6 +89,26 @@ final class SlowglotAppTests: XCTestCase {
     func testInvalidHexIsRejected() {
         XCTAssertNil(Color(hex: "nope"))
         XCTAssertNil(Color(hex: "12345"))
+    }
+
+    // MARK: Notifications and session
+
+    func testUnreadCountFollowsTheInbox() {
+        let model = AppModel()
+        model.notifications = [
+            AppNotification(id: "a", title: "Read", body: "", createdAt: "2026-12-01T09:00:00.000Z", isRead: true),
+            AppNotification(id: "b", title: "Unread", body: "", createdAt: "2026-12-02T09:00:00.000Z", isRead: false),
+            AppNotification(id: "c", title: "Unread too", body: "", createdAt: "2026-12-03T09:00:00.000Z", isRead: false),
+        ]
+        XCTAssertEqual(model.unreadNotifications, 2)
+
+        model.notifications.removeAll { $0.id == "b" }
+        XCTAssertEqual(model.unreadNotifications, 1)
+    }
+
+    func testAFreshSessionDoesNotAskToSignIn() {
+        let session = AuthSession()
+        XCTAssertFalse(session.needsSignIn)
     }
 
     // MARK: Defaults

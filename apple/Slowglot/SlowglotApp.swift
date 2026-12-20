@@ -38,6 +38,12 @@ struct SlowglotApp: App {
                     // The per-app language is applied on the next launch; on this
                     // one it can only be read again.
                     model.refreshStrings()
+                    // A ban or a warning can arrive while the app is in the
+                    // background. Re-reading two light endpoints on activation
+                    // means the banner is current without polling.
+                    if case .signedIn = model.auth.state, !model.auth.isSigningIn {
+                        Task { await model.refreshServerState() }
+                    }
                 }
         }
         #if os(macOS)

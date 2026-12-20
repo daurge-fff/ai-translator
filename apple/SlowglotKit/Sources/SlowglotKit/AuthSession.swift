@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 #if canImport(GoogleSignIn)
-import GoogleSignIn
+@preconcurrency import GoogleSignIn
 #endif
 
 /// Who is signed in, as the UI needs it. The ID token is deliberately *not* part
@@ -51,6 +51,10 @@ public final class AuthSession {
     public private(set) var isSigningIn = false
     /// Set when interactive sign-in failed; cleared on the next attempt.
     public private(set) var lastError: String?
+    /// True when the token could not be renewed and the only way forward is the
+    /// Google sheet. The profile stays visible; every request would answer 401
+    /// until the banner is acted on, so the UI must not pretend all is well.
+    public private(set) var needsSignIn = false
 
     private let keychain: Keychain
     private var idToken: String?
@@ -116,6 +120,7 @@ public final class AuthSession {
             persist(renewed.profile)
             persistToken(renewed.token)
             idToken = renewed.token
+            needsSignIn = false
             state = .signedIn(renewed.profile)
         }
         #endif
@@ -127,14 +132,24 @@ public final class AuthSession {
     /// the user has to sign in again.
     public func renewedToken() async -> String? {
         #if canImport(GoogleSignIn)
-        guard Self.isAvailable, GIDSignIn.sharedInstance.hasPreviousSignIn() else { return nil }
-        guard let renewed = await restoreFromSDK(forceRefresh: true) else { return nil }
+        guard Self.isAvailable, GIDSignIn.sharedInstance.hasPreviousSignIn() else {
+            needsSignIn = true
+            return nil
+        }
+        guard let renewed = await restoreFromSDK(forceRefresh: true) else {
+            // The stored profile is still shown, but nothing can refresh the
+            // token: the only way forward is the Google sheet again.
+            needsSignIn = true
+            return nil
+        }
+        needsSignIn = false
         persist(renewed.profile)
         persistToken(renewed.token)
         idToken = renewed.token
         state = .signedIn(renewed.profile)
         return renewed.token
         #else
+        needsSignIn = true
         return nil
         #endif
     }
@@ -164,6 +179,7 @@ public final class AuthSession {
             persist(signedIn.profile)
             persistToken(signedIn.token)
             idToken = signedIn.token
+            needsSignIn = false
             state = .signedIn(signedIn.profile)
             return nil
         } catch {
@@ -187,6 +203,7 @@ public final class AuthSession {
         keychain.clearSession()
         idToken = nil
         lastError = nil
+        needsSignIn = false
         state = .signedOut
     }
 
@@ -413,7 +430,7 @@ import AppKit
 extension AuthSession {
     /// The topmost presented controller, so the Google sheet is not covered by
     /// a sheet the app already has open.
-    nonisolated static func topViewController() -> UIViewController? {
+    static func topViewController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
@@ -429,7 +446,7 @@ extension AuthSession {
 }
 #elseif os(macOS)
 extension AuthSession {
-    nonisolated static func keyWindow() -> NSWindow? {
+    static func keyWindow() -> NSWindow? {
         NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first { $0.isVisible }
     }
 }
