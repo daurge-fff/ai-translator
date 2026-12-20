@@ -92,6 +92,8 @@ Launch arguments, compiled out of release builds (`DemoFlags.swift`):
 | `-appearance light\|dark\|system` | Forces the theme |
 | `-interface ru\|en` | Forces the interface language |
 | `-accent orange` | Forces the accent preset |
+| `-dictationDemo` | Shows the recording bar with synthetic levels |
+| `-dictationStart` | Opens the microphone a second after launch, for testing the audio path |
 
 Through `devicectl`, put `--` before the flags:
 
@@ -156,6 +158,11 @@ so the screen never reasons about `SFSpeechRecognizer` status codes.
 
 - Levels are RMS → dBFS → a −55…−5 dB map, with fast attack and slow release.
   The waveform is drawn from those values, not from a repeating animation.
+- The tap closure is explicitly `@Sendable`. Without that, Swift 6 inherits the
+  main-actor isolation of the method that installs it and inserts a dynamic
+  actor check at the closure's entry; Core Audio runs the tap on a real-time
+  thread, so the check traps on the first buffer and the app dies as soon as the
+  microphone opens.
 - Apple closes a recognition request after about a minute; the controller
   rotates the request at 50 seconds and on a final result, keeping the
   committed transcript.

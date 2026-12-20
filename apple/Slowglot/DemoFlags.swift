@@ -62,6 +62,10 @@ enum DemoFlags {
         #endif
     }
 
+    /// `-dictationStart` — opens the microphone a second after launch, so the
+    /// audio path can be exercised without a finger (DEBUG only).
+    static var dictationStart: Bool { contains("-dictationStart") }
+
     private static func contains(_ flag: String) -> Bool {
         #if DEBUG
         return ProcessInfo.processInfo.arguments.contains(flag)

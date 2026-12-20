@@ -617,6 +617,13 @@ struct TranslateScreen: View {
             }
             dictation.simulateRecording(elapsed: 7.4, levels: levels)
         }
+        if DemoFlags.dictationStart {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                startDictation()
+                lockDictation()
+            }
+        }
         #endif
 
         // A handoff from history carries its own pair and wins.
@@ -866,10 +873,11 @@ struct TranslateScreen: View {
     }
 
     private func finishDictation() {
-        // A release before the permissions resolved has nothing to keep, and
-        // translating the old text because the mic was touched would be wrong.
+        // A release while the permission sheet is still up has nothing to keep.
+        // Lock instead of cancelling: the system interrupted the gesture, and
+        // making the person press again after granting access reads as a bug.
         guard dictation.phase != .preparing else {
-            cancelDictation()
+            lockDictation()
             return
         }
         dictationLocked = false

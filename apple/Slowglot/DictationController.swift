@@ -284,7 +284,12 @@ final class DictationController {
         relay.attach(request)
 
         let relay = relay
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        // `@Sendable` is what keeps this closure off the main actor. Without it
+        // Swift 6 inherits the isolation of `beginAudio` and inserts a dynamic
+        // actor check at the tap's entry; the tap runs on Core Audio's real-time
+        // thread, so that check traps and takes the app down the first time the
+        // microphone opens.
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable [weak self] buffer, _ in
             guard let decibels = relay.handle(buffer) else { return }
             Task { @MainActor [weak self] in
                 self?.ingest(decibels: decibels)
