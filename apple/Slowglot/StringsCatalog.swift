@@ -43,8 +43,6 @@ extension Strings {
         russian: "Russian",
 
         translation: "Translation",
-        autoTranslate: "Translate while typing",
-        autoTranslateFooter: "Translates 0.8 seconds after you stop typing.",
         haptics: "Haptic feedback",
         hapticsFooter: "A light tap when a translation completes.",
 
@@ -149,6 +147,7 @@ extension Strings {
         notificationsEmptyTitle: "No notifications",
         notificationsEmptyBody: "Warnings and messages about your account appear here. Pull down to check again.",
         markAllRead: "Mark all read",
+        markRead: "Mark as read",
         notificationUnread: "Unread",
         notificationRead: "Read",
         notificationsSent: "Sent",
@@ -238,8 +237,6 @@ extension Strings {
         russian: "Русский",
 
         translation: "Перевод",
-        autoTranslate: "Переводить при вводе",
-        autoTranslateFooter: "Перевод через 0,8 секунды после остановки ввода.",
         haptics: "Тактильный отклик",
         hapticsFooter: "Лёгкий отклик, когда перевод готов.",
 
@@ -344,6 +341,7 @@ extension Strings {
         notificationsEmptyTitle: "Уведомлений нет",
         notificationsEmptyBody: "Здесь появятся предупреждения и сообщения о вашем аккаунте. Потяните вниз, чтобы проверить снова.",
         markAllRead: "Прочитать все",
+        markRead: "Отметить прочитанным",
         notificationUnread: "Не прочитано",
         notificationRead: "Прочитано",
         notificationsSent: "Отправленные",

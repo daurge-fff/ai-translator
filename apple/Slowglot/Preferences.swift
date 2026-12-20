@@ -80,7 +80,6 @@ final class Preferences {
         static let appearance = "pref.appearance"
         static let accent = "pref.accent"
         static let customAccent = "pref.accent.custom"
-        static let autoTranslate = "pref.translate.auto"
         static let haptics = "pref.haptics"
         static let sourceLang = "pref.lang.source"
         static let targetLang = "pref.lang.target"
@@ -108,14 +107,14 @@ final class Preferences {
         didSet { write(customAccent.hexString, forKey: Key.customAccent) }
     }
 
-    /// Translate while typing (800 ms after the last keystroke) instead of on a
-    /// button press.
-    var autoTranslate: Bool {
-        didSet { write(autoTranslate, forKey: Key.autoTranslate) }
-    }
-
+    /// The app's own switch over every generator. `Haptics` reads it before it
+    /// fires, so turning it off actually means silence rather than silence on
+    /// the one path that remembered to check.
     var haptics: Bool {
-        didSet { write(haptics, forKey: Key.haptics) }
+        didSet {
+            write(haptics, forKey: Key.haptics)
+            Haptics.isEnabled = haptics
+        }
     }
 
     private let defaults = UserDefaults.standard
@@ -142,8 +141,8 @@ final class Preferences {
         self.appearance = appearance
         self.accent = accentRaw.flatMap(Accent.init(rawValue:))
         self.customAccent = custom ?? .blue
-        self.autoTranslate = defaults.object(forKey: Key.autoTranslate) as? Bool ?? true
         self.haptics = defaults.object(forKey: Key.haptics) as? Bool ?? true
+        Haptics.isEnabled = self.haptics
         self.sourceLangCode = defaults.string(forKey: Key.sourceLang).flatMap { $0.isEmpty ? nil : $0 }
         self.targetLangCode = defaults.string(forKey: Key.targetLang).flatMap { $0.isEmpty ? nil : $0 }
     }

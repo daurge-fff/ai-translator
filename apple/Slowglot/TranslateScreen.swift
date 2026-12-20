@@ -139,7 +139,6 @@ struct TranslateScreen: View {
             // back on the next pass, which is the behaviour a user expects.
             TapGesture().onEnded { hideKeyboard() }
         )
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationTitle(strings.translate)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
@@ -386,7 +385,7 @@ struct TranslateScreen: View {
                 } label: {
                     Label(strings.pasteAction, systemImage: "doc.on.clipboard")
                         .font(.subheadline.weight(.medium))
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -399,7 +398,7 @@ struct TranslateScreen: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(.tint.opacity(0.12), in: .capsule)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minHeight: 24)
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.2), value: sourceText.count)
                     .accessibilityLabel("\(sourceText.count) \(strings.charactersLabel)")
@@ -409,7 +408,7 @@ struct TranslateScreen: View {
                 } label: {
                     Image(systemName: speaking == .source ? "speaker.wave.2.fill" : "speaker.wave.2")
                         .font(.body.weight(.medium))
-                        .frame(width: 44, height: 44)
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -425,7 +424,7 @@ struct TranslateScreen: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.body.weight(.medium))
-                        .frame(width: 44, height: 44)
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -469,7 +468,7 @@ struct TranslateScreen: View {
                     .truncationMode(.tail)
             }
             .foregroundStyle(.primary)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(minHeight: 24)
         }
         .buttonStyle(.glass)
         .tint(.primary)
@@ -542,7 +541,7 @@ struct TranslateScreen: View {
                 ShareLink(item: result) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.body.weight(.medium))
-                        .frame(width: 44, height: 44)
+                        .frame(minHeight: 24)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -576,7 +575,7 @@ struct TranslateScreen: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
-                .frame(width: 44, height: 44)
+                .frame(minHeight: 24)
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.glass)
@@ -612,33 +611,6 @@ struct TranslateScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(.thinMaterial, in: .rect(cornerRadius: 18))
-    }
-
-    // MARK: Bottom bar
-
-    @ViewBuilder
-    private var bottomBar: some View {
-        if !preferences.autoTranslate {
-            VStack(spacing: 0) {
-                Divider().opacity(0.5)
-                Button {
-                    Task { await translateNow(force: true) }
-                } label: {
-                    HStack(spacing: 8) {
-                        if isTranslating { ProgressView().controlSize(.small) }
-                        Text(isTranslating ? strings.translating : strings.translateAction)
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                .disabled(trimmedSource.isEmpty || isTranslating)
-            }
-            .background(.bar)
-        }
     }
 
     // MARK: Behaviour
@@ -729,7 +701,6 @@ struct TranslateScreen: View {
     }
 
     private func debouncedTranslate() async {
-        guard preferences.autoTranslate else { return }
         // While the microphone is open the text is still moving. The final
         // transcript triggers one translation when recording stops.
         guard dictation.phase == .idle else { return }
@@ -770,7 +741,7 @@ struct TranslateScreen: View {
             lastRequest = request
             withAnimation(.snappy(duration: 0.3)) { result = translation.translation }
             store(translation, request: request)
-            if preferences.haptics { Haptics.success() }
+            Haptics.success()
         } catch let APIError.banned(status) {
             model.ban = status
             errorMessage = APIError.banned(status).localizedDescription
@@ -926,7 +897,7 @@ struct TranslateScreen: View {
             return
         }
         dictationLocked = false
-        translateAfterDictation = preferences.autoTranslate
+        translateAfterDictation = true
         DictationActivity.end()
         dictation.stop()
     }
@@ -1076,21 +1047,28 @@ private final class SpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
 
 /// Haptics in one place so the pattern is the same everywhere.
 @MainActor
+/// The one place a tap becomes a vibration. Every generator checks the same
+/// switch, which `Preferences` keeps in sync with the toggle in the profile.
 enum Haptics {
+    nonisolated(unsafe) static var isEnabled = true
+
     static func success() {
         #if os(iOS)
+        guard isEnabled else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
     }
 
     static func selection() {
         #if os(iOS)
+        guard isEnabled else { return }
         UISelectionFeedbackGenerator().selectionChanged()
         #endif
     }
 
     static func warning() {
         #if os(iOS)
+        guard isEnabled else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         #endif
     }

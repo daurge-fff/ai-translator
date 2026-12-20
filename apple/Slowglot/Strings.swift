@@ -53,8 +53,6 @@ struct Strings: Sendable {
 
     // Behaviour
     let translation: String
-    let autoTranslate: String
-    let autoTranslateFooter: String
     let haptics: String
     let hapticsFooter: String
 
@@ -167,6 +165,7 @@ struct Strings: Sendable {
     let notificationsEmptyTitle: String
     let notificationsEmptyBody: String
     let markAllRead: String
+    let markRead: String
     let notificationUnread: String
     let notificationRead: String
     // Sent log
