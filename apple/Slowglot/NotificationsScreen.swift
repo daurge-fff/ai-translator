@@ -147,6 +147,7 @@ struct NotificationsScreen: View {
             }
         }
         .slowglotListChrome()
+        .tabBarContentInset()
     }
 
     // MARK: States
@@ -236,6 +237,8 @@ struct NotificationsScreen: View {
                     selection = Set(model.notifications.map(\.id))
                 }
             }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
 
             Spacer(minLength: 12)
 
@@ -244,6 +247,8 @@ struct NotificationsScreen: View {
             } label: {
                 Text(selection.isEmpty ? strings.deleteSelected : "\(strings.deleteSelected) (\(selection.count))")
                     .fontWeight(.medium)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
             }
             .disabled(selection.isEmpty)
         }

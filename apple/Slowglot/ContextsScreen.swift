@@ -13,6 +13,8 @@ struct ContextsScreen: View {
     private var templates: [ContextTemplate]
 
     @State private var presets: [AppConfig.Preset] = []
+    @State private var isLoadingPresets = true
+    @State private var presetsError: String?
     @State private var editing: ContextTemplate?
     @State private var creating = false
 
@@ -28,14 +30,31 @@ struct ContextsScreen: View {
 
     var body: some View {
         Group {
-            if presets.isEmpty && templates.isEmpty {
-                ContentUnavailableView {
-                    Label(strings.contextsEmptyTitle, systemImage: "text.book.closed")
-                } description: {
-                    Text(strings.contextsEmptyDescription)
-                } actions: {
-                    Button(strings.newContext) { creating = true }
+            if isLoadingPresets && presets.isEmpty && templates.isEmpty {
+                ProgressView()
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if presets.isEmpty && templates.isEmpty {
+                if let presetsError {
+                    ContentUnavailableView {
+                        Label(strings.error, systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(presetsError)
+                    } actions: {
+                        Button(strings.retry) {
+                            Task { await loadPresets(force: true) }
+                        }
                         .buttonStyle(.glassProminent)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label(strings.contextsEmptyTitle, systemImage: "text.book.closed")
+                    } description: {
+                        Text(strings.contextsEmptyDescription)
+                    } actions: {
+                        Button(strings.newContext) { creating = true }
+                            .buttonStyle(.glassProminent)
+                    }
                 }
             } else {
                 list
@@ -159,14 +178,21 @@ struct ContextsScreen: View {
             }
         }
         .slowglotListChrome()
+        .tabBarContentInset()
     }
 
     // MARK: Actions
 
-    private func loadPresets() async {
-        guard presets.isEmpty else { return }
-        if let config = try? await model.api.config() {
+    private func loadPresets(force: Bool = false) async {
+        if !force, !presets.isEmpty { isLoadingPresets = false; return }
+        isLoadingPresets = true
+        defer { isLoadingPresets = false }
+        do {
+            let config = try await model.api.config()
             presets = config.presetContexts
+            presetsError = nil
+        } catch {
+            presetsError = (error as? APIError)?.localizedDescription ?? error.localizedDescription
         }
     }
 

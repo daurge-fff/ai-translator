@@ -90,6 +90,7 @@ struct AdminNotificationsView: View {
             }
         }
         .slowglotListChrome()
+        .tabBarContentInset()
     }
 
     private func row(_ notification: AppNotification) -> some View {

@@ -38,6 +38,17 @@ struct SlowglotListChrome: ViewModifier {
 
 extension View {
     func slowglotListChrome() -> some View { modifier(SlowglotListChrome()) }
+
+    /// Room for the floating iOS 26 tab bar. Without it the last rows of a
+    /// long List can never be scrolled above the glass, which makes them look
+    /// cut off and turns the last control into a miss.
+    func tabBarContentInset() -> some View {
+        #if os(iOS)
+        contentMargins(.bottom, 96, for: .scrollContent)
+        #else
+        self
+        #endif
+    }
 }
 
 extension Color {

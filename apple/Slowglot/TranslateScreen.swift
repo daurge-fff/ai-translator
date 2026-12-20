@@ -386,7 +386,7 @@ struct TranslateScreen: View {
                 } label: {
                     Label(strings.pasteAction, systemImage: "doc.on.clipboard")
                         .font(.subheadline.weight(.medium))
-                        .frame(minHeight: 24)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -399,7 +399,7 @@ struct TranslateScreen: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(.tint.opacity(0.12), in: .capsule)
-                    .frame(minHeight: 24)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.2), value: sourceText.count)
                     .accessibilityLabel("\(sourceText.count) \(strings.charactersLabel)")
@@ -409,11 +409,11 @@ struct TranslateScreen: View {
                 } label: {
                     Image(systemName: speaking == .source ? "speaker.wave.2.fill" : "speaker.wave.2")
                         .font(.body.weight(.medium))
-                        .frame(minHeight: 24)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
-                .accessibilityLabel("Read the source aloud")
+                .accessibilityLabel(strings.readAloudSource)
 
                 Button {
                     withAnimation(.snappy) {
@@ -425,7 +425,7 @@ struct TranslateScreen: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.body.weight(.medium))
-                        .frame(minHeight: 24)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -469,11 +469,11 @@ struct TranslateScreen: View {
                     .truncationMode(.tail)
             }
             .foregroundStyle(.primary)
-            .frame(minHeight: 24)
+            .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.glass)
         .tint(.primary)
-        .accessibilityLabel(strings.situation)
+        .accessibilityLabel("\(strings.situation): \(situationChipTitle)")
     }
 
     /// The chip names the situation, not its instructions. A saved situation
@@ -527,7 +527,7 @@ struct TranslateScreen: View {
             HStack(spacing: 6) {
                 resultAction(
                     symbol: speaking == .result ? "speaker.wave.2.fill" : "speaker.wave.2",
-                    label: "Read the translation aloud"
+                    label: strings.readAloudResult
                 ) {
                     speak(result, as: targetLang, .result)
                 }
@@ -542,7 +542,7 @@ struct TranslateScreen: View {
                 ShareLink(item: result) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.body.weight(.medium))
-                        .frame(minHeight: 24)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
@@ -576,7 +576,7 @@ struct TranslateScreen: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
-                .frame(minHeight: 24)
+                .frame(width: 44, height: 44)
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.glass)

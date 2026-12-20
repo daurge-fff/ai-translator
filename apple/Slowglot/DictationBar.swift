@@ -124,7 +124,6 @@ struct DictationBar: View {
         } label: {
             Image(systemName: "checkmark")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
         }
         .buttonStyle(.glassProminent)
         .accessibilityLabel(strings.dictationFinish)

@@ -12,6 +12,8 @@ struct LanguagePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
+    @ScaledMetric(relativeTo: .title3) private var flagColumn: CGFloat = 28
+
     private var languages: [Language] {
         Language.all
             .filter { includeAuto || !$0.isAuto }
@@ -27,7 +29,7 @@ struct LanguagePicker: View {
                 HStack(spacing: 12) {
                     Text(language.flag.isEmpty ? " " : language.flag)
                         .font(.title3)
-                        .frame(width: 28)
+                        .frame(width: flagColumn)
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {

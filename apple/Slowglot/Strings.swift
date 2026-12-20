@@ -85,6 +85,7 @@ struct Strings: Sendable {
     let signInTitle: String
     let signInSubtitle: String
     let signInWithGoogle: String
+    let signInFootnote: String
     let featureSituation: String
     let featureLanguages: String
     let featureSync: String
@@ -119,6 +120,8 @@ struct Strings: Sendable {
     let retry: String
     let savedToHistory: String
     let languagePair: String
+    let readAloudSource: String
+    let readAloudResult: String
 
     // History
     let historyEmptyTitle: String
@@ -129,6 +132,7 @@ struct Strings: Sendable {
     let deleteSelected: String
     let select: String
     let doneSelecting: String
+    let selected: String
     let deleteAllTitle: String
     let deleteAllMessage: String
     let deleteSelectedTitle: String

@@ -16,12 +16,13 @@ struct HistoryScreen: View {
     @State private var showingDeleteAll = false
     @State private var showingDeleteSelected = false
     @State private var didSync = false
+    @State private var isSyncing = true
 
     private var strings: Strings { model.strings }
 
     /// "3 selected" while selecting, which says more than a bare number.
     private var selectedTitle: String {
-        selection.isEmpty ? strings.history : "\(selection.count)"
+        selection.isEmpty ? strings.history : "\(selection.count) \(strings.selected)"
     }
 
     private var filtered: [TranslationRecord] {
@@ -42,7 +43,11 @@ struct HistoryScreen: View {
 
     var body: some View {
         Group {
-            if records.isEmpty {
+            if records.isEmpty && isSyncing {
+                ProgressView()
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if records.isEmpty {
                 ContentUnavailableView {
                     Label(strings.historyEmptyTitle, systemImage: "clock.badge.questionmark")
                 } description: {
@@ -74,8 +79,12 @@ struct HistoryScreen: View {
         .task {
             // The account's history is pulled once per appearance of the screen,
             // then left to the local store.
-            guard !didSync else { return }
+            guard !didSync else {
+                isSyncing = false
+                return
+            }
             didSync = true
+            defer { isSyncing = false }
             await HistorySync.pull(into: context, api: model.api)
             await HistorySync.retryPending(context: context, api: model.api)
         }
@@ -94,6 +103,7 @@ struct HistoryScreen: View {
             }
         }
         .slowglotListChrome()
+        .tabBarContentInset()
         #if os(iOS)
         .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
         #endif
