@@ -42,6 +42,7 @@ struct ProfileScreen: View {
             signOutSection
         }
         .slowglotListChrome()
+        .tabBarContentInset()
         .labelStyle(SettingsLabelStyle())
         .navigationTitle(strings.profile)
         #if os(iOS)
@@ -159,7 +160,9 @@ struct ProfileScreen: View {
         Section {
             Picker(selection: $preferences.appearance) {
                 ForEach(Preferences.Appearance.allCases) { option in
-                    Label(option.title(strings), systemImage: option.symbol)
+                    // Text only: a menu picker draws the selected label in the
+                    // trailing value slot, and a glyph there crowds the title.
+                    Text(option.title(strings))
                         .tag(option)
                 }
             } label: {
@@ -321,6 +324,8 @@ struct ProfileScreen: View {
                     Task { await model.checkServer() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(strings.checkServer)
@@ -493,22 +498,24 @@ struct AvatarView: View {
     }
 }
 
-/// The accent presets: real `Button`s with breathing room, and no outline drawn
-/// around each dot. The selected one is marked by a ring in its own colour only,
-/// which is what Settings does; a black hairline around every swatch made the
-/// row look like a colour picker from another platform.
+/// The accent presets, on their own line under the label: nine swatches do not
+/// fit beside a title on a phone, and a horizontal scroll clipped the last one
+/// against the card edge. Spread evenly across the full row, every preset is
+/// visible and every target is the same size.
 private struct AccentRow: View {
     @Bindable var preferences: Preferences
     let strings: Strings
 
     var body: some View {
-        LabeledContent {
-            // Nine swatches plus their rings do not fit beside a label on an
-            // iPhone, so they scroll. A fixed row overflows the section instead,
-            // which is what made the circles run past the card edge.
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(Preferences.Accent.allCases) { accent in
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(strings.accent)
+            } icon: {
+                SettingsIcon(symbol: "paintpalette.fill", tint: .pink)
+            }
+
+            HStack(spacing: 0) {
+                ForEach(Preferences.Accent.allCases) { accent in
                     Button {
                         preferences.choose(accent)
                         Haptics.selection()
@@ -518,32 +525,22 @@ private struct AccentRow: View {
                             .frame(width: 22, height: 22)
                             .overlay {
                                 if preferences.accent == accent {
-                                    // The ring lives inside a 28-point box, so
-                                    // nothing is clipped by the row's height.
                                     Circle()
                                         .strokeBorder(.primary.opacity(0.55), lineWidth: 1.5)
-                                        .frame(width: 28, height: 28)
+                                        .frame(width: 29, height: 29)
                                 }
                             }
-                            .frame(width: 30, height: 30)
+                            .frame(maxWidth: .infinity, minHeight: 36)
                             .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(accent.title(strings))
                     .accessibilityAddTraits(preferences.accent == accent ? [.isSelected] : [])
-                    }
                 }
-                .padding(.leading, 6)
-                .padding(.vertical, 4)
             }
-            .scrollIndicators(.hidden)
-        } label: {
-            Label {
-                Text(strings.accent)
-            } icon: {
-                SettingsIcon(symbol: "paintpalette.fill", tint: .pink)
-            }
+            .padding(.leading, 4)
         }
+        .padding(.vertical, 2)
     }
 }
 
