@@ -6,6 +6,10 @@ pub const DEFAULT_MODEL: &str = "deepseek-ai/deepseek-v4.1-flash-1017";
 pub const DEFAULT_MEDIA_MODEL: &str = "zai-org/glm-5.3-flash";
 pub const DEFAULT_REASONING_EFFORT: &str = "none";
 
+/// Bundle id of the iOS/macOS app. Apple puts it in the identity token's
+/// `aud`, so it is the value the token must be minted for.
+pub const DEFAULT_APPLE_CLIENT_ID: &str = "top.clearn.slowglot";
+
 /// Runtime configuration, read once from the environment at startup.
 ///
 /// The API starts even without a provider key; translation calls then fail with
@@ -18,6 +22,17 @@ pub struct Config {
     pub admin_emails: Vec<String>,
     pub allowed_origins: Vec<String>,
     pub google_client_id: Option<String>,
+    /// Expected `aud` of an Apple identity token (the app's bundle id).
+    pub apple_client_id: String,
+    /// HS256 key for server-issued session tokens.
+    ///
+    /// Read from `SESSION_SECRET`. When it is unset a random key is generated
+    /// at startup, which keeps the server working without shipping a shared
+    /// development secret — at the cost of invalidating every session on
+    /// restart (logged as a warning).
+    pub session_secret: String,
+    /// True when [`Config::session_secret`] was generated, not configured.
+    pub session_secret_is_ephemeral: bool,
     pub api_key: Option<String>,
     /// Full chat-completions URL, e.g.
     /// `https://api-cdn.deploy.com/api/v1/chat/completions`.
@@ -61,6 +76,12 @@ impl Config {
             .unwrap_or_else(|| DEFAULT_API_BASE.to_string());
         let api_url = format!("{}/chat/completions", base.trim_end_matches('/'));
 
+        let (session_secret, session_secret_is_ephemeral) =
+            match non_empty(env::var("SESSION_SECRET").ok()) {
+                Some(secret) => (secret, false),
+                None => (random_secret(), true),
+            };
+
         Self {
             port: env::var("PORT")
                 .ok()
@@ -71,6 +92,10 @@ impl Config {
             admin_emails,
             allowed_origins,
             google_client_id: non_empty(env::var("GOOGLE_CLIENT_ID").ok()),
+            apple_client_id: non_empty(env::var("APPLE_CLIENT_ID").ok())
+                .unwrap_or_else(|| DEFAULT_APPLE_CLIENT_ID.to_string()),
+            session_secret,
+            session_secret_is_ephemeral,
             api_key: non_empty(env::var("DEPLOY_API_KEY").ok()),
             api_url,
             model: non_empty(env::var("DEPLOY_MODEL").ok())
@@ -114,10 +139,64 @@ impl Config {
             .cloned()
             .unwrap_or_else(|| "admin@example.com".to_string())
     }
+
+    /// HMAC key for session tokens. Kept as bytes so no copy of the secret is
+    /// made per request.
+    pub fn session_key(&self) -> &[u8] {
+        self.session_secret.as_bytes()
+    }
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|v| !v.trim().is_empty())
+}
+
+/// 32 random bytes, hex encoded.
+///
+/// `/dev/urandom` is the one entropy source every target this server runs on
+/// already has (Linux container, macOS dev machine), so generating a session
+/// key needs no extra crate. If it cannot be read the process still starts
+/// with a value mixed from the clock and the pid: weak, but never a shared
+/// hardcoded secret, and the startup warning still tells the operator to set
+/// `SESSION_SECRET`.
+fn random_secret() -> String {
+    let mut bytes = [0u8; 32];
+
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut source) = std::fs::File::open("/dev/urandom") {
+            if source.read_exact(&mut bytes).is_ok() {
+                return hex(&bytes);
+            }
+        }
+        tracing::warn!(
+            "config: /dev/urandom unreadable, session secret falls back to clock entropy"
+        );
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let mut state = now ^ ((std::process::id() as u128) << 64);
+    for slot in bytes.iter_mut() {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *slot = (state >> 64) as u8;
+    }
+    hex(&bytes)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
 }
 
 /// Reads a per-million-token price. A missing or malformed value is `0.0`:
@@ -181,5 +260,18 @@ mod tests {
 
         let input_only = estimate_cost_usd(1_000_000, 1_000_000, 2.5, 0.0).unwrap();
         assert!((input_only - 2.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn generated_session_secret_is_32_random_bytes_of_hex() {
+        let secret = random_secret();
+        assert_eq!(secret.len(), 64, "32 bytes must encode to 64 hex chars");
+        assert!(secret.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(secret, random_secret(), "two generated secrets must differ");
+    }
+
+    #[test]
+    fn apple_client_id_defaults_to_the_app_bundle() {
+        assert_eq!(DEFAULT_APPLE_CLIENT_ID, "top.clearn.slowglot");
     }
 }

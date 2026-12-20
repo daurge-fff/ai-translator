@@ -273,6 +273,10 @@ struct Inner {
     incidents: Vec<Incident>,
     /// Successful translations, newest last. Bounded ring, in-memory only.
     usage: VecDeque<UsageRecord>,
+    /// Apple `sub` → account identity (an email, or `apple:<sub>` when Apple
+    /// withholds the address). Apple sends no email on repeat sign-ins, so the
+    /// first verified address has to be remembered or the account would split.
+    apple_identities: HashMap<String, String>,
 }
 
 /// Durable store: reads are served from memory, every mutation is also
@@ -589,6 +593,46 @@ impl Store {
         self.mongo.is_some()
     }
 
+    // ── Apple identities ────────────────────────────────────────────────────
+
+    /// The account identity already stored for an Apple `sub`, if any.
+    ///
+    /// `None` on the first sign-in, and on every sign-in where Apple withheld
+    /// the address. The caller then picks the synthetic `apple:<sub>` identity
+    /// and stores it, so the next email-less sign-in lands on the same account.
+    pub async fn apple_identity(&self, sub: &str) -> Option<String> {
+        self.inner.read().await.apple_identities.get(sub).cloned()
+    }
+
+    /// Writes the mapping through to MongoDB (collection `apple_identities`)
+    /// so it survives a restart. Re-signing in with the same address is a
+    /// replace, not a second row.
+    pub async fn remember_apple_identity(&self, sub: &str, identity: &str) {
+        {
+            let mut inner = self.inner.write().await;
+            inner
+                .apple_identities
+                .insert(sub.to_string(), identity.to_string());
+        }
+        if let Some(mongo) = &self.mongo {
+            let document = doc! {
+                "_key": sub,
+                "sub": sub,
+                "identity": identity,
+                "updatedAt": now_iso(),
+            };
+            if let Err(err) = mongo
+                .db
+                .collection::<Document>("apple_identities")
+                .replace_one(doc! { "_key": sub }, document)
+                .upsert(true)
+                .await
+            {
+                tracing::error!("store: apple identity persist failed: {err}");
+            }
+        }
+    }
+
     // ── Usage accounting ────────────────────────────────────────────────────
 
     /// Appends one successful translation to the bounded usage ring.
@@ -619,6 +663,7 @@ impl Store {
             "notifications": inner.notifications.len(),
             "incidents": inner.incidents.len(),
             "usageRecords": inner.usage.len(),
+            "appleIdentities": inner.apple_identities.len(),
         })
     }
 
@@ -991,6 +1036,75 @@ impl Store {
             }
         }
         found
+    }
+
+    /// Removes an incident for good. The operator explicitly asked for this,
+    /// unlike `dismiss_incident`, which keeps the evidence.
+    pub async fn delete_incident(&self, id: &str) -> bool {
+        let removed = {
+            let mut inner = self.inner.write().await;
+            let before = inner.incidents.len();
+            inner.incidents.retain(|incident| incident.id != id);
+            inner.incidents.len() != before
+        };
+        if removed {
+            if let Some(mongo) = &self.mongo {
+                let _ = mongo
+                    .db
+                    .collection::<Document>("incidents")
+                    .delete_one(doc! { "_key": id })
+                    .await;
+            }
+        }
+        removed
+    }
+
+    /// Removes the selected incidents in one pass and returns how many were
+    /// actually present.
+    pub async fn delete_incidents(&self, ids: &[String]) -> usize {
+        if ids.is_empty() {
+            return 0;
+        }
+        let wanted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let removed = {
+            let mut inner = self.inner.write().await;
+            let before = inner.incidents.len();
+            inner
+                .incidents
+                .retain(|incident| !wanted.contains(incident.id.as_str()));
+            before - inner.incidents.len()
+        };
+        if removed > 0 {
+            if let Some(mongo) = &self.mongo {
+                let keys: Vec<&str> = ids.iter().map(String::as_str).collect();
+                let _ = mongo
+                    .db
+                    .collection::<Document>("incidents")
+                    .delete_many(doc! { "_key": { "$in": keys } })
+                    .await;
+            }
+        }
+        removed
+    }
+
+    /// Clears the incident log. Returns how many rows were removed.
+    pub async fn clear_incidents(&self) -> usize {
+        let removed = {
+            let mut inner = self.inner.write().await;
+            let count = inner.incidents.len();
+            inner.incidents.clear();
+            count
+        };
+        if removed > 0 {
+            if let Some(mongo) = &self.mongo {
+                let _ = mongo
+                    .db
+                    .collection::<Document>("incidents")
+                    .delete_many(doc! {})
+                    .await;
+            }
+        }
+        removed
     }
 
     // ── History ─────────────────────────────────────────────────────────────
@@ -1480,6 +1594,32 @@ impl Store {
 
         // History is read per account on demand: loading every user's rows at
         // startup would grow with the user base, and no request needs them all.
+        let identity_docs: Vec<Document> = mongo
+            .db
+            .collection::<Document>("apple_identities")
+            .find(doc! {})
+            .await?
+            .try_collect()
+            .await?;
+
+        // Tolerant on purpose: one malformed row must not stop bans and
+        // notifications from coming back after a restart.
+        let apple_identities: Vec<(String, String)> = identity_docs
+            .into_iter()
+            .filter_map(|document| {
+                let sub = document
+                    .get_str("sub")
+                    .ok()
+                    .or_else(|| document.get_str("_key").ok())?
+                    .to_string();
+                let identity = document.get_str("identity").ok()?.to_string();
+                if sub.is_empty() || identity.is_empty() {
+                    return None;
+                }
+                Some((sub, identity))
+            })
+            .collect();
+
         let mut inner = self.inner.write().await;
         for ban in bans {
             inner.bans.insert(ban_key(&ban.kind, &ban.value), ban);
@@ -1489,15 +1629,19 @@ impl Store {
                 .warnings
                 .insert(ban_key(&warning.kind, &warning.value), warning);
         }
+        for (sub, identity) in apple_identities {
+            inner.apple_identities.insert(sub, identity);
+        }
         inner.notifications = notifications;
         inner.incidents = incidents;
 
         tracing::info!(
-            "store: loaded {} bans, {} warnings, {} notifications, {} incidents",
+            "store: loaded {} bans, {} warnings, {} notifications, {} incidents, {} apple identities",
             inner.bans.len(),
             inner.warnings.len(),
             inner.notifications.len(),
-            inner.incidents.len()
+            inner.incidents.len(),
+            inner.apple_identities.len()
         );
 
         Ok(())
@@ -1529,6 +1673,9 @@ mod tests {
             admin_emails: vec!["admin@example.com".to_string()],
             allowed_origins: vec![],
             google_client_id: None,
+            apple_client_id: crate::config::DEFAULT_APPLE_CLIENT_ID.to_string(),
+            session_secret: "store-test-secret".to_string(),
+            session_secret_is_ephemeral: false,
             api_key: None,
             api_url: "http://127.0.0.1:9/chat/completions".to_string(),
             model: "test".to_string(),

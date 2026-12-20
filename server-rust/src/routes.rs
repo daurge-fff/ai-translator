@@ -6,10 +6,12 @@ use axum::{
     response::IntoResponse,
     Extension, Json,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::auth::{require_admin, User};
+use crate::auth::{
+    issue_session, require_admin, session_expires_at, verify_apple_identity_token, User,
+};
 use crate::error::{ApiError, ApiResult};
 use crate::provider::{predict_next_words, translate, TranslateRequest};
 use crate::store::{now_iso, Ban, HistoryEntry, UsageRecord, Warning, MAX_ADMIN_USERS};
@@ -46,6 +48,115 @@ pub async fn config() -> Json<Value> {
         ],
         "systemPromptOverride": Value::Null,
         "reduceTransparencySupported": true,
+    }))
+}
+
+// ── Sign in with Apple ──────────────────────────────────────────────────────
+
+/// `POST /api/auth/apple`
+///
+/// Apple gives a native app a short-lived identity token and no refresh token,
+/// so this endpoint trades a verified Apple token for a 30-day server session.
+/// The client keeps the session in the Keychain and sends it as
+/// `Authorization: Bearer …` like a Google ID token today.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppleSignInRequest {
+    pub identity_token: String,
+    /// Apple only sends the name on the very first authorisation, in the
+    /// `ASAuthorizationAppleIDCredential.fullName` field, not in the token.
+    /// Optional; a sensible default is derived when absent.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppleSignInResponse {
+    pub token: String,
+    pub email: String,
+    pub name: String,
+    pub expires_at: String,
+}
+
+/// Apple identity tokens are roughly 1 KiB. The bound keeps an unauthenticated
+/// endpoint from being used to push megabytes through the JSON extractor.
+const MAX_IDENTITY_TOKEN_CHARS: usize = 8192;
+const MAX_DISPLAY_NAME_CHARS: usize = 128;
+
+pub async fn apple_sign_in(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<AppleSignInRequest>,
+) -> ApiResult<Json<AppleSignInResponse>> {
+    let token = request.identity_token.trim();
+    if token.is_empty() {
+        return Err(ApiError::bad_request("identityToken is required"));
+    }
+    check_text("identityToken", token, MAX_IDENTITY_TOKEN_CHARS, false)?;
+
+    let requested_name = request
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if let Some(name) = requested_name {
+        check_text("name", name, MAX_DISPLAY_NAME_CHARS, false)?;
+    }
+
+    // Invalid signature, wrong audience, wrong issuer and expiry all land here
+    // as a 401 with a readable reason. Nothing is issued for an unverified
+    // token, and the raw token is never logged.
+    let claims = verify_apple_identity_token(&state, token)
+        .await
+        .map_err(ApiError::unauthorized)?;
+
+    // A stable account identity. Apple sends the address only on the first
+    // sign-in, so the `sub` mapping is what keeps a returning user on the same
+    // account instead of creating a new one every time.
+    let identity = match claims.account_email() {
+        Some(email) => {
+            state
+                .store
+                .remember_apple_identity(&claims.sub, &email)
+                .await;
+            email
+        }
+        None => match state.store.apple_identity(&claims.sub).await {
+            Some(existing) => existing,
+            None => {
+                let synthetic = format!("apple:{}", claims.sub);
+                state
+                    .store
+                    .remember_apple_identity(&claims.sub, &synthetic)
+                    .await;
+                synthetic
+            }
+        },
+    };
+
+    let name = match requested_name {
+        Some(name) => name.to_string(),
+        None => match identity.split_once('@') {
+            Some((local, _)) if !local.is_empty() => local.to_string(),
+            _ => "Apple ID".to_string(),
+        },
+    };
+
+    let issued = issue_session(&state.config, &identity, &name)
+        .map_err(|error| ApiError::internal(format!("could not create a session: {error}")))?;
+
+    tracing::info!(
+        "[AUTH] apple sign-in email={} admin={} privateRelay={}",
+        identity,
+        state.config.is_admin(&identity),
+        claims.is_private_email()
+    );
+
+    Ok(Json(AppleSignInResponse {
+        token: issued.token,
+        email: identity,
+        name,
+        expires_at: session_expires_at(&issued.claims),
     }))
 }
 
@@ -354,6 +465,46 @@ pub async fn admin_dismiss_incident(
     require_admin(Some(&user))?;
     let found = state.store.dismiss_incident(&id).await;
     Ok(Json(json!({ "success": true, "found": found })))
+}
+
+pub async fn admin_delete_incident(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(Some(&user))?;
+    let deleted = state.store.delete_incident(&id).await;
+    Ok(Json(json!({ "success": true, "deleted": if deleted { 1 } else { 0 } })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IncidentDeleteRequest {
+    #[serde(default)]
+    pub ids: Vec<String>,
+}
+
+pub async fn admin_delete_incidents(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+    Json(request): Json<IncidentDeleteRequest>,
+) -> ApiResult<Json<Value>> {
+    require_admin(Some(&user))?;
+    if request.ids.len() > 500 {
+        return Err(ApiError::bad_request(
+            "ids is too long: maximum 500 incidents per request",
+        ));
+    }
+    let deleted = state.store.delete_incidents(&request.ids).await;
+    Ok(Json(json!({ "success": true, "deleted": deleted })))
+}
+
+pub async fn admin_clear_incidents(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<User>,
+) -> ApiResult<Json<Value>> {
+    require_admin(Some(&user))?;
+    let deleted = state.store.clear_incidents().await;
+    Ok(Json(json!({ "success": true, "deleted": deleted })))
 }
 
 pub async fn admin_access_control(

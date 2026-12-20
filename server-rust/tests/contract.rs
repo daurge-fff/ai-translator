@@ -21,6 +21,9 @@ fn test_config() -> Config {
         admin_emails: vec!["germangpt3@gmail.com".to_string()],
         allowed_origins: vec![],
         google_client_id: None,
+        apple_client_id: "top.clearn.slowglot".to_string(),
+        session_secret: "test-session-secret".to_string(),
+        session_secret_is_ephemeral: false,
         api_key: None,
         api_url: "http://127.0.0.1:9/chat/completions".to_string(),
         model: "deepseek-ai/deepseek-v4.1-flash-1017".to_string(),
@@ -73,6 +76,34 @@ async fn read(response: axum::response::Response) -> (StatusCode, Value) {
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (status, json)
+}
+
+#[tokio::test]
+async fn admin_can_delete_incidents_one_by_one_and_in_bulk() {
+    let state = build_from_config(test_config()).await;
+    let today = contextual_translator_api::store::now_iso();
+    for id in ["i1", "i2", "i3"] {
+        let mut incident = incident_record("user@example.com", "device-x", &today, "iPhone 15");
+        incident.id = id.to_string();
+        state.store.add_incident(incident).await;
+    }
+
+    let router = build_router(state.clone());
+    let (status, body) = send(router, "POST", "/api/admin/incidents/delete", json!({ "ids": ["i1", "i3"] })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["deleted"], 2);
+
+    let (_, incidents) = get(build_router(state.clone()), "/api/admin/incidents").await;
+    let list = incidents["incidents"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["id"], "i2");
+
+    let (status, body) = send(build_router(state.clone()), "DELETE", "/api/admin/incidents", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["deleted"], 1);
+
+    let (_, incidents) = get(build_router(state), "/api/admin/incidents").await;
+    assert!(incidents["incidents"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

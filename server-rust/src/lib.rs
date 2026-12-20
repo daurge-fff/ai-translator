@@ -26,7 +26,7 @@ use axum::{
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
-use crate::auth::CertCache;
+use crate::auth::{AppleKeys, CertCache};
 use crate::config::Config;
 use crate::ratelimit::RateLimiter;
 
@@ -35,6 +35,9 @@ pub struct AppState {
     pub store: Arc<store::Store>,
     pub http: reqwest::Client,
     pub certs: CertCache,
+    /// Apple's ES256 signing keys, cached for an hour. Separate from `certs`
+    /// because the key format and the issuer differ.
+    pub apple_keys: AppleKeys,
     pub rate_limiter: RateLimiter,
 }
 
@@ -43,6 +46,32 @@ pub struct AppState {
 /// Config is passed in explicitly (instead of read from the environment here)
 /// so tests can spin up isolated instances without touching process globals.
 pub async fn build_from_config(config: Config) -> Arc<AppState> {
+    build_with_apple_key(config, None).await
+}
+
+/// Like [`build_from_config`], but Apple identity tokens are checked against
+/// one fixed EC key instead of `https://appleid.apple.com/auth/keys`.
+///
+/// This exists for tests: the suite signs its own ES256 tokens with a
+/// throwaway P-256 key, and no test should depend on Apple being reachable.
+/// Production callers use [`build_from_config`].
+pub async fn build_from_config_with_apple_key(
+    config: Config,
+    kid: &str,
+    x: &str,
+    y: &str,
+) -> Arc<AppState> {
+    build_with_apple_key(
+        config,
+        Some((kid.to_string(), x.to_string(), y.to_string())),
+    )
+    .await
+}
+
+async fn build_with_apple_key(
+    config: Config,
+    apple_key: Option<(String, String, String)>,
+) -> Arc<AppState> {
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(35))
         .user_agent("contextual-translator-api/2.0")
@@ -51,8 +80,21 @@ pub async fn build_from_config(config: Config) -> Arc<AppState> {
 
     let store = store::Store::connect(&config).await;
 
+    let apple_keys = match apple_key {
+        Some((kid, x, y)) => AppleKeys::with_key(http.clone(), &kid, &x, &y),
+        None => AppleKeys::new(http.clone()),
+    };
+
+    if config.session_secret_is_ephemeral {
+        tracing::warn!(
+            "auth: SESSION_SECRET is not set; a random session key was generated, \
+             so every session will be invalid after a restart"
+        );
+    }
+
     Arc::new(AppState {
         certs: CertCache::new(http.clone()),
+        apple_keys,
         store,
         http,
         rate_limiter: RateLimiter::default(),
@@ -61,7 +103,7 @@ pub async fn build_from_config(config: Config) -> Arc<AppState> {
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
-    let api = Router::new()
+    let protected_api = Router::new()
         .route("/translate", post(routes::translate_route))
         .route("/translate/predict", post(routes::predict_route))
         .route("/config", get(routes::config))
@@ -73,7 +115,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .delete(routes::history_delete_many),
         )
         .route("/history/{id}", delete(routes::history_delete))
-        .route("/admin/incidents", get(routes::admin_incidents))
+        .route("/admin/incidents", get(routes::admin_incidents).delete(routes::admin_clear_incidents))
+        .route(
+            "/admin/incidents/delete",
+            post(routes::admin_delete_incidents),
+        )
+        .route(
+            "/admin/incidents/{id}",
+            delete(routes::admin_delete_incident),
+        )
         .route(
             "/admin/incidents/{id}/dismiss",
             post(routes::admin_dismiss_incident),
@@ -120,6 +170,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             state.clone(),
             auth::require_auth,
         ));
+
+    // Sign in with Apple is how a caller *gets* a session, so it cannot sit
+    // behind `require_auth`. It gets the global rate limiter (applied to the
+    // whole router below) and the same body limit as the rest of the API, but
+    // not the injection filter: there is no prompt here to protect.
+    // `layer` wraps only the routes registered before it, so merging this
+    // router afterwards leaves the protected routes authenticated.
+    let public_api = Router::new()
+        .route("/auth/apple", post(routes::apple_sign_in))
+        .layer(DefaultBodyLimit::max(validate::MAX_BODY_BYTES));
+
+    let api = protected_api.merge(public_api);
 
     Router::new()
         .route("/health", get(routes::health))
